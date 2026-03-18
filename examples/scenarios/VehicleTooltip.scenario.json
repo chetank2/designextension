@@ -1,0 +1,56 @@
+{
+  "componentId": "VehicleTooltip",
+  "filePath": "src/components/tooltips/VehicleTooltip.tsx",
+  "figmaComponentId": "777:888",
+  "propSchema": {
+    "vehicleState": {
+      "type": "enum",
+      "required": true,
+      "values": ["idle", "moving", "offline"]
+    },
+    "showEta": {
+      "type": "boolean",
+      "required": false
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "editableProps": [
+    "vehicleState",
+    "showEta",
+    "title"
+  ],
+  "scenarios": [
+    {
+      "scenarioName": "Default",
+      "derivedFrom": null,
+      "priority": "standard",
+      "description": "Vehicle moving tooltip",
+      "conditions": {
+        "vehicleState": "moving",
+        "showEta": true
+      },
+      "props": {
+        "title": "Vehicle 42"
+      },
+      "mockData": {
+        "etaMinutes": 12,
+        "speedMph": 48
+      },
+      "visualChanges": [
+        "Show active state pill",
+        "Show ETA row"
+      ],
+      "preserveBehavior": [
+        "Keep base tooltip layout"
+      ],
+      "conditionalLogic": [
+        "ETA row only renders when showEta is true"
+      ],
+      "notes": [],
+      "status": "approved"
+    }
+  ]
+}

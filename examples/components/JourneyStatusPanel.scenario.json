@@ -1,0 +1,45 @@
+{
+  "componentId": "JourneyStatusPanel",
+  "filePath": "examples/components/JourneyStatusPanel.tsx",
+  "propSchema": {
+    "status": {
+      "type": "enum",
+      "values": [
+        "onTime",
+        "delayed",
+        "halted",
+        "completed"
+      ],
+      "required": true
+    },
+    "hasAlert": {
+      "type": "boolean",
+      "required": false
+    },
+    "alertSeverity": {
+      "type": "enum",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "required": false
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "showMilestones": {
+      "type": "boolean",
+      "required": false
+    }
+  },
+  "editableProps": [
+    "status",
+    "hasAlert",
+    "alertSeverity",
+    "title",
+    "showMilestones"
+  ],
+  "scenarios": []
+}

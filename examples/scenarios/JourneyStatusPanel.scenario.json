@@ -1,0 +1,72 @@
+{
+  "componentId": "JourneyStatusPanel",
+  "filePath": "src/components/panels/JourneyStatusPanel.tsx",
+  "figmaComponentId": "123:456",
+  "propSchema": {
+    "status": {
+      "type": "enum",
+      "required": true,
+      "values": ["onTime", "delayed", "halted", "completed"]
+    },
+    "hasAlert": {
+      "type": "boolean",
+      "required": false
+    },
+    "alertSeverity": {
+      "type": "enum",
+      "required": false,
+      "values": ["low", "medium", "high"]
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "showMilestones": {
+      "type": "boolean",
+      "required": false
+    }
+  },
+  "editableProps": [
+    "status",
+    "hasAlert",
+    "alertSeverity",
+    "title",
+    "showMilestones"
+  ],
+  "scenarios": [
+    {
+      "scenarioName": "Default",
+      "derivedFrom": null,
+      "priority": "critical",
+      "description": "Default panel with no alert",
+      "conditions": {
+        "status": "onTime",
+        "hasAlert": false
+      },
+      "props": {
+        "title": "Journey in progress",
+        "showMilestones": true
+      },
+      "mockData": {
+        "milestones": [
+          { "name": "Loaded", "status": "done" },
+          { "name": "Dispatched", "status": "active" }
+        ]
+      },
+      "visualChanges": [
+        "Render default status section",
+        "No alert banner visible"
+      ],
+      "preserveBehavior": [
+        "Do not hide milestones section"
+      ],
+      "conditionalLogic": [
+        "Alert block is hidden when hasAlert is false"
+      ],
+      "notes": [
+        "Used on map panel and journey drawer"
+      ],
+      "status": "approved"
+    }
+  ]
+}

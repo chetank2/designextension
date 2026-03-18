@@ -1,0 +1,275 @@
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import * as vscode from "vscode";
+import type {
+  ComponentRegistryEntry,
+  ComponentRegistryFile,
+  PreviewRegistryFile,
+  RenderSchemaEditsFile,
+  ScenarioSuggestionsFile,
+} from "./types.js";
+import { parseComponentFile } from "./parser.js";
+import { getFrameworkAdapter } from "./adapters/framework/index.js";
+import type { DiscoveredComponent } from "./adapters/framework/types.js";
+import { FileCache } from "./cache.js";
+import { markStart, markEnd } from "./perf.js";
+
+/** Cache for parsed component entries keyed by absolute file path + mtime. */
+const parseCache = new FileCache<ComponentRegistryEntry[]>();
+
+/** Invalidate the parse cache for a specific file. */
+export function invalidateParseCache(filePath: string): void {
+  parseCache.invalidate(filePath);
+}
+
+/** Clear the entire parse cache. */
+export function clearParseCache(): void {
+  parseCache.clear();
+}
+
+const SCENARIO_DIR = ".scenario";
+const SIDECARS_DIR = "sidecars";
+const RENDER_SCHEMA_DIR = "render-schema";
+const RENDER_EDITS_DIR = "render-edits";
+const IMPLEMENTATION_BRIEFS_DIR = "implementation-briefs";
+const PATCH_INTENT_DIR = "patch-intents";
+const WRITEBACK_BRIEFS_DIR = "writeback-briefs";
+const REGISTRY_FILE = "component-registry.json";
+const SUGGESTIONS_FILE = "scenario-suggestions.json";
+const PREVIEW_REGISTRY_FILE = "module-preview-registry.json";
+
+export async function getWorkspaceRoot(): Promise<string> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) {
+    throw new Error("Open a workspace folder before running Scenario commands.");
+  }
+
+  return folder.uri.fsPath;
+}
+
+export async function scanWorkspaceComponents(): Promise<ComponentRegistryFile> {
+  markStart("scanWorkspaceComponents");
+  const workspaceRoot = await getWorkspaceRoot();
+  const patterns = ["**/*.tsx", "**/*.ts", "**/*.jsx", "**/*.js"];
+  const excludes = "**/{node_modules,dist,build,.next,.turbo,.git,.scenario}/**";
+  const uris = (
+    await Promise.all(patterns.map((pattern) => vscode.workspace.findFiles(pattern, excludes)))
+  ).flat();
+
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  const components: ComponentRegistryEntry[] = [];
+
+  // Collect file contents for framework adapter discovery
+  const fileContents: Array<{ filePath: string; sourceText: string; absolutePath: string }> = [];
+
+  for (const uri of uris) {
+    const absolutePath = uri.fsPath;
+    const relativePath = path.relative(workspaceRoot, absolutePath);
+
+    // Check file mtime for cache hit
+    let fileMtime = 0;
+    try {
+      const fileStat = await stat(absolutePath);
+      fileMtime = fileStat.mtimeMs;
+    } catch {
+      // If stat fails, skip cache and parse fresh
+    }
+
+    const cached = fileMtime > 0 ? parseCache.get(absolutePath, fileMtime) : undefined;
+
+    const sourceText = await readFile(absolutePath, "utf8");
+    fileContents.push({ filePath: relativePath, sourceText, absolutePath });
+
+    let parsed: ComponentRegistryEntry[];
+    if (cached) {
+      parsed = cached;
+      cacheHits++;
+    } else {
+      parsed = parseComponentFile(relativePath, sourceText);
+      if (fileMtime > 0) {
+        parseCache.set(absolutePath, fileMtime, parsed);
+      }
+      cacheMisses++;
+    }
+
+    for (const entry of parsed) {
+      if (entry.exportName[0] && entry.exportName[0] === entry.exportName[0].toUpperCase()) {
+        components.push(entry);
+      }
+    }
+  }
+
+  // Augment components with framework adapter data (style signals, previewability hints)
+  try {
+    // Build a lookup of discovered adapter components keyed by filePath + exportName
+    const adapterDiscovered = new Map<string, DiscoveredComponent>();
+
+    // Try each file against the framework adapter
+    for (const { filePath, sourceText } of fileContents) {
+      try {
+        const adapter = getFrameworkAdapter(filePath, sourceText);
+        if (adapter) {
+          const discovered = adapter.discoverComponents(workspaceRoot, [{ filePath, sourceText }]);
+          for (const dc of discovered) {
+            adapterDiscovered.set(`${dc.filePath}::${dc.exportName}`, dc);
+          }
+        }
+      } catch {
+        // Adapter failed for this file — skip silently
+      }
+    }
+
+    // Merge adapter insights into existing component entries
+    for (const entry of components) {
+      const key = `${entry.filePath}::${entry.exportName}`;
+      const discovered = adapterDiscovered.get(key);
+      if (discovered) {
+        // Augment warnings with style signal info when available
+        const styleInfo = discovered.styleSignals.filter((s) => s !== "unknown");
+        if (styleInfo.length > 0) {
+          const styleNote = `[adapter] style signals: ${styleInfo.join(", ")}`;
+          if (!entry.warnings.includes(styleNote)) {
+            entry.warnings.push(styleNote);
+          }
+        }
+        if (discovered.providerRisk) {
+          const providerNote = "[adapter] provider risk detected";
+          if (!entry.warnings.includes(providerNote)) {
+            entry.warnings.push(providerNote);
+          }
+        }
+      }
+    }
+  } catch {
+    // Framework adapter augmentation failed entirely — fall back to existing data
+  }
+
+  components.sort((left, right) => left.componentId.localeCompare(right.componentId));
+
+  const scanTiming = markEnd("scanWorkspaceComponents");
+  if (scanTiming) {
+    console.log(
+      `[scenario-perf] ${scanTiming.label}: ${scanTiming.durationMs}ms (files: ${uris.length}, cache-hits: ${cacheHits}, cache-misses: ${cacheMisses})`,
+    );
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    workspaceRoot,
+    components,
+  };
+}
+
+export async function writeScenarioArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: object,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeRegistryArtifact(
+  registry: ComponentRegistryFile,
+): Promise<string> {
+  return writeScenarioArtifact(registry.workspaceRoot, REGISTRY_FILE, registry);
+}
+
+export async function writeSuggestionsArtifact(
+  suggestions: ScenarioSuggestionsFile,
+): Promise<string> {
+  return writeScenarioArtifact(suggestions.workspaceRoot, SUGGESTIONS_FILE, suggestions);
+}
+
+export async function writePreviewRegistryArtifact(
+  registry: PreviewRegistryFile,
+): Promise<string> {
+  return writeScenarioArtifact(registry.workspaceRoot, PREVIEW_REGISTRY_FILE, registry);
+}
+
+export async function writeGeneratedSidecar(
+  workspaceRoot: string,
+  fileName: string,
+  value: object,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, SIDECARS_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeRenderEditsArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: RenderSchemaEditsFile,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, RENDER_EDITS_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeRenderSchemaArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: object,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, RENDER_SCHEMA_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeImplementationBriefArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: string,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, IMPLEMENTATION_BRIEFS_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, value, "utf8");
+  return outputPath;
+}
+
+export async function writePatchIntentArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: object,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, PATCH_INTENT_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeWritebackBriefArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: string,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, WRITEBACK_BRIEFS_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, value, "utf8");
+  return outputPath;
+}
+
+export async function loadJsonFile<T>(filePath: string): Promise<T> {
+  return JSON.parse(await readFile(filePath, "utf8")) as T;
+}

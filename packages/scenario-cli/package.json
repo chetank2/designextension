@@ -1,0 +1,17 @@
+{
+  "name": "scenario-cli",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "scenario": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "scenario-core": "workspace:*",
+    "scenario-extractor": "workspace:*"
+  }
+}

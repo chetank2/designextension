@@ -1,0 +1,38 @@
+{
+  "componentId": "CriticalJourneyCard",
+  "filePath": "CriticalJourneyCard.tsx",
+  "propSchema": {
+    "journeyId": { "type": "string", "required": true },
+    "vehicleNumber": { "type": "string", "required": true },
+    "status": { "type": "enum", "values": ["delayed", "critical", "on-time"], "required": true },
+    "delayMinutes": { "type": "number", "required": true },
+    "alerts": { "type": "array", "required": true },
+    "transporter": { "type": "string", "required": true }
+  },
+  "scenarios": [
+    {
+      "scenarioName": "critical-delayed",
+      "description": "Critical journey with significant delay and alerts",
+      "status": "approved",
+      "conditions": {},
+      "props": { "journeyId": "JRNY-1024", "vehicleNumber": "MH-12-AB-1024", "status": "critical", "delayMinutes": 180, "alerts": ["long_stoppage", "route_deviation"], "transporter": "Acme Logistics" },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    },
+    {
+      "scenarioName": "on-time",
+      "description": "Journey on time with no alerts",
+      "status": "approved",
+      "conditions": {},
+      "props": { "journeyId": "JRNY-2048", "vehicleNumber": "KA-01-CD-2048", "status": "on-time", "delayMinutes": 0, "alerts": [], "transporter": "Swift Transport" },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    }
+  ]
+}

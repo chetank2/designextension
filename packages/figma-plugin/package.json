@@ -1,0 +1,16 @@
+{
+  "name": "figma-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "scenario-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.103.0",
+    "esbuild": "^0.25.1"
+  }
+}

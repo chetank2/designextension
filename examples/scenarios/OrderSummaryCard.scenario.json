@@ -1,0 +1,62 @@
+{
+  "componentId": "OrderSummaryCard",
+  "filePath": "src/components/cards/OrderSummaryCard.tsx",
+  "figmaComponentId": "321:654",
+  "propSchema": {
+    "status": {
+      "type": "enum",
+      "required": true,
+      "values": ["new", "processing", "delayed", "completed"]
+    },
+    "hasException": {
+      "type": "boolean",
+      "required": false
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "showFooterActions": {
+      "type": "boolean",
+      "required": false
+    }
+  },
+  "editableProps": [
+    "status",
+    "hasException",
+    "title",
+    "showFooterActions"
+  ],
+  "scenarios": [
+    {
+      "scenarioName": "Default",
+      "derivedFrom": null,
+      "priority": "critical",
+      "description": "Default summary card",
+      "conditions": {
+        "status": "processing",
+        "hasException": false
+      },
+      "props": {
+        "title": "Order in progress",
+        "showFooterActions": true
+      },
+      "mockData": {
+        "amount": 24000,
+        "customerName": "ABC Traders"
+      },
+      "visualChanges": [
+        "Show standard status chip",
+        "Show footer actions"
+      ],
+      "preserveBehavior": [
+        "Keep standard footer actions intact"
+      ],
+      "conditionalLogic": [
+        "Exception badge only appears when hasException is true"
+      ],
+      "notes": [],
+      "status": "approved"
+    }
+  ]
+}

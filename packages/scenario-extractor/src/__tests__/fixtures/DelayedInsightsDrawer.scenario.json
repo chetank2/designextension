@@ -1,0 +1,44 @@
+{
+  "componentId": "DelayedInsightsDrawer",
+  "filePath": "DelayedInsightsDrawer.tsx",
+  "propSchema": {
+    "isOpen": { "type": "boolean", "required": true },
+    "title": { "type": "string", "required": true },
+    "insights": { "type": "array", "required": true },
+    "selectedTab": { "type": "enum", "values": ["overview", "details", "history"], "required": true }
+  },
+  "scenarios": [
+    {
+      "scenarioName": "open-overview",
+      "description": "Drawer open on overview tab with insights",
+      "status": "approved",
+      "conditions": {},
+      "props": {
+        "isOpen": true,
+        "title": "Delay Insights",
+        "selectedTab": "overview",
+        "insights": [
+          { "id": "avg-delay", "label": "Average Delay", "value": 47 },
+          { "id": "critical-count", "label": "Critical Journeys", "value": 12 }
+        ]
+      },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    },
+    {
+      "scenarioName": "closed",
+      "description": "Drawer in closed state",
+      "status": "approved",
+      "conditions": {},
+      "props": { "isOpen": false, "title": "Delay Insights", "insights": [], "selectedTab": "overview" },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    }
+  ]
+}

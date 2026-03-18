@@ -1,0 +1,241 @@
+{
+  "name": "scenario-vscode",
+  "displayName": "Scenario Tools",
+  "version": "0.2.30",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [
+    "onCommand:scenarioTools.buildRegistry",
+    "onCommand:scenarioTools.generateRenderSchema",
+    "onCommand:scenarioTools.openRenderSchemaCanvas",
+    "onCommand:scenarioTools.openLivePreview",
+    "onCommand:scenarioTools.openIsolatedPreview",
+    "onCommand:scenarioTools.openModuleCatalog",
+    "onCommand:scenarioTools.refreshExplorer",
+    "onView:scenarioExplorer",
+    "onView:scenarioModuleExplorer",
+    "onCommand:scenarioTools.generateStarterSidecars",
+    "onCommand:scenarioTools.generateSuggestions",
+    "onCommand:scenarioTools.generateImplementationBrief",
+    "onCommand:scenarioTools.scanWorkspace",
+    "onCommand:scenarioTools.capturePropsFromApp",
+    "onCommand:scenarioTools.openComponentCanvas",
+    "onCommand:scenarioTools.initPreviewConfig",
+    "onCommand:scenarioTools.toggleInfrastructure",
+    "onCommand:scenarioTools.reviewCapturedProps",
+    "onCommand:scenarioTools.editMockData",
+    "onCommand:scenarioTools.initRepo",
+    "onCommand:scenarioTools.showRepoDiagnostics"
+    ,
+    "onCommand:scenarioTools.auditRepoReliability"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "scenarioTools.scanWorkspace",
+        "title": "Scenario: Scan Workspace"
+      },
+      {
+        "command": "scenarioTools.buildRegistry",
+        "title": "Scenario: Build Component Registry"
+      },
+      {
+        "command": "scenarioTools.generateSuggestions",
+        "title": "Scenario: Generate Scenario Suggestions"
+      },
+      {
+        "command": "scenarioTools.generateStarterSidecars",
+        "title": "Scenario: Generate Starter Sidecars"
+      },
+      {
+        "command": "scenarioTools.generateRenderSchema",
+        "title": "Scenario: Generate Render Schema"
+      },
+      {
+        "command": "scenarioTools.openRenderSchemaCanvas",
+        "title": "Scenario: Open Render Schema Canvas"
+      },
+      {
+        "command": "scenarioTools.openLivePreview",
+        "title": "Scenario: Open Live Preview"
+      },
+      {
+        "command": "scenarioTools.openIsolatedPreview",
+        "title": "Scenario: Open Isolated Component Preview"
+      },
+      {
+        "command": "scenarioTools.refreshExplorer",
+        "title": "Scenario: Refresh Explorer",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "scenarioTools.generateImplementationBrief",
+        "title": "Scenario: Generate Implementation Brief"
+      },
+      {
+        "command": "scenarioTools.openScenarioPreview",
+        "title": "Scenario: Open Explorer Scenario Preview"
+      },
+      {
+        "command": "scenarioTools.openScenarioSchema",
+        "title": "Scenario: Open Explorer Scenario Schema"
+      },
+      {
+        "command": "scenarioTools.openModuleCatalog",
+        "title": "Scenario: Open Module Catalog",
+        "icon": "$(library)"
+      },
+      {
+        "command": "scenarioTools.capturePropsFromApp",
+        "title": "Scenario: Capture Props from Running App"
+      },
+      {
+        "command": "scenarioTools.openComponentCanvas",
+        "title": "Scenario: Open Component Canvas",
+        "icon": "$(symbol-misc)"
+      },
+      {
+        "command": "scenarioTools.initPreviewConfig",
+        "title": "Scenario: Initialize Preview Config"
+      },
+      {
+        "command": "scenarioTools.toggleInfrastructure",
+        "title": "Scenario: Toggle Infrastructure Components",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "scenarioTools.reviewCapturedProps",
+        "title": "Scenario: Review Captured Props"
+      },
+      {
+        "command": "scenarioTools.editMockData",
+        "title": "Scenario: Edit Mock Data"
+      },
+      {
+        "command": "scenarioTools.initRepo",
+        "title": "Scenario: Initialize Repo"
+      },
+      {
+        "command": "scenarioTools.showRepoDiagnostics",
+        "title": "Scenario: Show Repo Health"
+      },
+      {
+        "command": "scenarioTools.auditRepoReliability",
+        "title": "Scenario: Audit Repo Reliability"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "scenarioTools",
+          "title": "Scenario",
+          "icon": "resources/scenario-explorer.svg"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "scenarioExplorer",
+          "name": "Scenario Explorer"
+        }
+      ],
+      "scenarioTools": [
+        {
+          "id": "scenarioModuleExplorer",
+          "name": "Module Explorer"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "scenarioTools.refreshExplorer",
+          "when": "view == scenarioModuleExplorer",
+          "group": "navigation"
+        },
+        {
+          "command": "scenarioTools.openModuleCatalog",
+          "when": "view == scenarioModuleExplorer",
+          "group": "navigation@2"
+        },
+        {
+          "command": "scenarioTools.toggleInfrastructure",
+          "when": "view == scenarioModuleExplorer || view == scenarioExplorer",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "scenarioTools.openComponentCanvas",
+          "when": "(view == scenarioModuleExplorer || view == scenarioExplorer) && (viewItem == scenario-component || viewItem == scenario-scenario)",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "scenarioTools.scanWorkspace",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.buildRegistry",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.generateSuggestions",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.generateStarterSidecars",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.generateRenderSchema",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.openRenderSchemaCanvas",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.refreshExplorer",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.openScenarioPreview",
+          "when": "false"
+        },
+        {
+          "command": "scenarioTools.openScenarioSchema",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "files": [
+    "dist/**",
+    "resources/**",
+    "package.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "package": "node scripts/package-vsix.mjs"
+  },
+  "dependencies": {
+    "scenario-core": "workspace:*",
+    "scenario-extractor": "workspace:*",
+    "ui-schema": "workspace:*",
+    "typescript": "^5.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/vscode": "^1.95.0",
+    "vitest": "^3.0.0",
+    "vscode": "^1.1.37"
+  }
+}

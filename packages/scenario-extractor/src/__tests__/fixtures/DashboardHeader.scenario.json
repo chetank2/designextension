@@ -1,0 +1,37 @@
+{
+  "componentId": "DashboardHeader",
+  "filePath": "DashboardHeader.tsx",
+  "propSchema": {
+    "title": { "type": "string", "required": true },
+    "subtitle": { "type": "string", "required": false },
+    "alertCount": { "type": "number", "required": true },
+    "dimension": { "type": "enum", "values": ["transporter", "route", "vehicle"], "required": true },
+    "showFilters": { "type": "boolean", "required": true }
+  },
+  "scenarios": [
+    {
+      "scenarioName": "default",
+      "description": "Default dashboard header with alerts and filters",
+      "status": "approved",
+      "conditions": {},
+      "props": { "title": "Fleet Overview", "subtitle": "Real-time monitoring", "alertCount": 5, "dimension": "transporter", "showFilters": true },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    },
+    {
+      "scenarioName": "no-alerts",
+      "description": "Header with zero alerts and filters hidden",
+      "status": "approved",
+      "conditions": {},
+      "props": { "title": "Fleet Overview", "alertCount": 0, "dimension": "route", "showFilters": false },
+      "mockData": {},
+      "visualChanges": [],
+      "preserveBehavior": [],
+      "conditionalLogic": [],
+      "notes": []
+    }
+  ]
+}

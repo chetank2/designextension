@@ -1,0 +1,8 @@
+node_modules/
+.scenario/
+.claude/
+.codex/
+*.vsix
+dist/
+coverage/
+*.log
