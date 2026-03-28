@@ -6,9 +6,12 @@ import type {
   ComponentRegistryFile,
   PreviewRegistryFile,
   RenderSchemaEditsFile,
+  RuntimeCaptureArtifact,
+  RuntimeCaptureErrorArtifact,
   ScenarioSuggestionsFile,
 } from "./types.js";
-import { parseComponentFile } from "./parser.js";
+import { parseComponentFile, createProjectTypeChecker } from "./parser.js";
+import type { ProjectTypeChecker } from "./parser.js";
 import { getFrameworkAdapter } from "./adapters/framework/index.js";
 import type { DiscoveredComponent } from "./adapters/framework/types.js";
 import { FileCache } from "./cache.js";
@@ -34,6 +37,7 @@ const RENDER_EDITS_DIR = "render-edits";
 const IMPLEMENTATION_BRIEFS_DIR = "implementation-briefs";
 const PATCH_INTENT_DIR = "patch-intents";
 const WRITEBACK_BRIEFS_DIR = "writeback-briefs";
+const RUNTIME_CAPTURE_DIR = "runtime-capture";
 const REGISTRY_FILE = "component-registry.json";
 const SUGGESTIONS_FILE = "scenario-suggestions.json";
 const PREVIEW_REGISTRY_FILE = "module-preview-registry.json";
@@ -55,6 +59,14 @@ export async function scanWorkspaceComponents(): Promise<ComponentRegistryFile> 
   const uris = (
     await Promise.all(patterns.map((pattern) => vscode.workspace.findFiles(pattern, excludes)))
   ).flat();
+
+  // Create TypeScript program once for the entire scan (type-checker-based resolution)
+  let typeChecker: ProjectTypeChecker | undefined;
+  try {
+    typeChecker = createProjectTypeChecker(workspaceRoot);
+  } catch {
+    // Fall back to AST-only parsing
+  }
 
   let cacheHits = 0;
   let cacheMisses = 0;
@@ -86,7 +98,9 @@ export async function scanWorkspaceComponents(): Promise<ComponentRegistryFile> 
       parsed = cached;
       cacheHits++;
     } else {
-      parsed = parseComponentFile(relativePath, sourceText);
+      parsed = parseComponentFile(absolutePath, sourceText, typeChecker).map(
+        (entry) => ({ ...entry, filePath: relativePath }),
+      );
       if (fileMtime > 0) {
         parseCache.set(absolutePath, fileMtime, parsed);
       }
@@ -267,6 +281,32 @@ export async function writeWritebackBriefArtifact(
 
   const outputPath = path.join(outputDir, fileName);
   await writeFile(outputPath, value, "utf8");
+  return outputPath;
+}
+
+export async function writeRuntimeCaptureArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: RuntimeCaptureArtifact,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, RUNTIME_CAPTURE_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  return outputPath;
+}
+
+export async function writeRuntimeCaptureErrorArtifact(
+  workspaceRoot: string,
+  fileName: string,
+  value: RuntimeCaptureErrorArtifact,
+): Promise<string> {
+  const outputDir = path.join(workspaceRoot, SCENARIO_DIR, RUNTIME_CAPTURE_DIR);
+  await mkdir(outputDir, { recursive: true });
+
+  const outputPath = path.join(outputDir, fileName);
+  await writeFile(outputPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
   return outputPath;
 }
 

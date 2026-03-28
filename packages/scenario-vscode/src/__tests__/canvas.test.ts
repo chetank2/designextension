@@ -83,5 +83,206 @@ describe("getComponentCanvasHtml", () => {
     expect(html).toContain('data-toggle="warnings"');
     expect(html).toContain('data-toggle="placeholders"');
     expect(html).toContain('data-toggle="raw-labels"');
+    expect(html).toContain("scheduleAutoRuntimeCapture");
+    expect(html).toContain("variant-badge-render-source");
+    expect(html).toContain("variant-fidelity-state");
+  });
+
+  it("boots the component canvas webview and renders pages, layers, and canvas content", async () => {
+    const { JSDOM, VirtualConsole } = require("jsdom") as any;
+    const html = getComponentCanvasHtml(
+      {
+        componentId: "Card",
+        filePath: "src/Card.tsx",
+        propSchema: {},
+        variantDrivers: [],
+        variants: [
+          {
+            scenarioName: "Default",
+            mergedProps: {},
+            schema: {
+              version: "0.1",
+              componentId: "Card",
+              sourceFile: "src/Card.tsx",
+              scenarioName: "Default",
+              width: 320,
+              height: 120,
+              root: {
+                id: "root",
+                type: "frame",
+                layout: "horizontal",
+                children: [{ id: "label", type: "text", text: "Hello" }],
+              },
+            },
+            designSchema: {
+              version: "0.1",
+              componentId: "Card",
+              sourceFile: "src/Card.tsx",
+              scenarioName: "Default",
+              root: {
+                id: "root",
+                type: "frame",
+                semanticName: "Card",
+                rawName: "div",
+                role: "layout-container",
+                confidence: "exact",
+                children: [
+                  {
+                    id: "label",
+                    type: "text",
+                    semanticName: "Label",
+                    rawName: "span",
+                    role: "text",
+                    confidence: "exact",
+                    children: [],
+                  },
+                ],
+              },
+            },
+            confidence: "defined",
+            variantLabel: "Default",
+          },
+        ],
+        axisConfig: { xAxis: null, yAxis: null, additional: [] },
+        tokens: [],
+      },
+      [{ componentId: "Card", sidecarPath: "/tmp/Card.scenario.json" }],
+      "http://localhost:5173",
+    );
+
+    const startupErrors: string[] = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on("jsdomError", (error: unknown) => {
+      const message = String((error as { message?: unknown })?.message ?? error);
+      if (!message.includes("Could not load iframe")) {
+        startupErrors.push(message);
+      }
+    });
+
+    const dom = new JSDOM(html, {
+      runScripts: "dangerously",
+      resources: "usable",
+      url: "http://localhost",
+      pretendToBeVisual: true,
+      virtualConsole,
+      beforeParse(window: any) {
+        window.acquireVsCodeApi = () => ({ postMessage: () => undefined });
+        window.confirm = () => true;
+        window.prompt = () => null;
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(startupErrors).toEqual([]);
+    expect(dom.window.document.getElementById("pages-list")?.children.length).toBeGreaterThan(0);
+    expect(dom.window.document.getElementById("layer-tree")?.children.length).toBeGreaterThan(0);
+    expect(dom.window.document.getElementById("canvas-root")?.children.length).toBeGreaterThan(0);
+  });
+
+  it("renders runtime-backed variants as concrete DOM controls instead of placeholder blocks", async () => {
+    const { JSDOM, VirtualConsole } = require("jsdom") as any;
+    const html = getComponentCanvasHtml(
+      {
+        componentId: "ShipmentDrawer",
+        filePath: "src/ShipmentDrawer.tsx",
+        propSchema: {},
+        variantDrivers: [],
+        variants: [
+          {
+            scenarioName: "Default",
+            mergedProps: {},
+            schemaSource: "runtime",
+            fidelityScore: 92,
+            schema: {
+              version: "0.1",
+              componentId: "ShipmentDrawer",
+              sourceFile: "src/ShipmentDrawer.tsx",
+              scenarioName: "Default",
+              width: 360,
+              height: 220,
+              meta: { schemaSource: "runtime", fidelityScore: 92, fidelityWarnings: [] },
+              root: {
+                id: "root",
+                type: "frame",
+                layout: "vertical",
+                source: { schemaSource: "runtime", runtimeTag: "section" },
+                styleHints: { css: { display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#ffffff", padding: "16px" } },
+                children: [
+                  {
+                    id: "tab",
+                    type: "frame",
+                    renderKind: "button",
+                    source: { schemaSource: "runtime", runtimeTag: "button", runtimeRole: "tab" },
+                    styleHints: { css: { borderBottom: "2px solid #334155", padding: "8px 12px" }, runtimeTextContent: "Overview" },
+                    children: [{ id: "tab-text", type: "text", text: "Overview", source: { schemaSource: "runtime", runtimeTag: "span", textSource: "runtime" } }],
+                  },
+                  {
+                    id: "input",
+                    type: "frame",
+                    renderKind: "input",
+                    source: { schemaSource: "runtime", runtimeTag: "input" },
+                    styleHints: {
+                      css: { border: "1px solid #cbd5e1", borderRadius: "12px", padding: "10px 14px" },
+                      runtimeValue: "4927574",
+                      runtimePlaceholder: "Enter AWB number",
+                      runtimeInputType: "text",
+                    },
+                    children: [],
+                  },
+                ],
+              },
+            },
+            designSchema: {
+              version: "0.1",
+              componentId: "ShipmentDrawer",
+              sourceFile: "src/ShipmentDrawer.tsx",
+              scenarioName: "Default",
+              root: {
+                id: "root",
+                type: "frame",
+                semanticName: "Shipment Drawer",
+                role: "layout-container",
+                confidence: "exact",
+                children: [],
+              },
+            },
+            confidence: "defined",
+            variantLabel: "Default",
+          },
+        ],
+        axisConfig: { xAxis: null, yAxis: null, additional: [] },
+        tokens: [],
+      },
+      [{ componentId: "ShipmentDrawer", sidecarPath: "/tmp/ShipmentDrawer.scenario.json" }],
+      "http://localhost:5173",
+    );
+
+    const startupErrors: string[] = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on("jsdomError", (error: unknown) => {
+      const message = String((error as { message?: unknown })?.message ?? error);
+      if (!message.includes("Could not load iframe")) startupErrors.push(message);
+    });
+
+    const dom = new JSDOM(html, {
+      runScripts: "dangerously",
+      resources: "usable",
+      url: "http://localhost",
+      pretendToBeVisual: true,
+      virtualConsole,
+      beforeParse(window: any) {
+        window.acquireVsCodeApi = () => ({ postMessage: () => undefined });
+        window.confirm = () => true;
+        window.prompt = () => null;
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(startupErrors).toEqual([]);
+    expect(dom.window.document.querySelector(".variant-artboard button[role='tab']")?.textContent).toContain("Overview");
+    expect(((dom.window.document.querySelector(".variant-artboard input") as { value?: string } | null)?.value)).toBe("4927574");
+    expect(dom.window.document.querySelectorAll(".variant-artboard .placeholder-chip").length).toBe(0);
   });
 });

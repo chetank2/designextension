@@ -1,7 +1,7 @@
 {
   "name": "scenario-vscode",
   "displayName": "Scenario Tools",
-  "version": "0.2.30",
+  "version": "0.5.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.95.0"
@@ -15,8 +15,7 @@
     "onCommand:scenarioTools.openIsolatedPreview",
     "onCommand:scenarioTools.openModuleCatalog",
     "onCommand:scenarioTools.refreshExplorer",
-    "onView:scenarioExplorer",
-    "onView:scenarioModuleExplorer",
+    "onView:scenarioComponentPanel",
     "onCommand:scenarioTools.generateStarterSidecars",
     "onCommand:scenarioTools.generateSuggestions",
     "onCommand:scenarioTools.generateImplementationBrief",
@@ -126,6 +125,14 @@
       {
         "command": "scenarioTools.auditRepoReliability",
         "title": "Scenario: Audit Repo Reliability"
+      },
+      {
+        "command": "scenarioTools.showComponentStatus",
+        "title": "Scenario: Show Component Status"
+      },
+      {
+        "command": "scenarioTools.showComponentError",
+        "title": "Scenario: Show Component Error"
       }
     ],
     "viewsContainers": {
@@ -138,41 +145,42 @@
       ]
     },
     "views": {
-      "explorer": [
-        {
-          "id": "scenarioExplorer",
-          "name": "Scenario Explorer"
-        }
-      ],
       "scenarioTools": [
         {
-          "id": "scenarioModuleExplorer",
-          "name": "Module Explorer"
+          "id": "scenarioComponentPanel",
+          "name": "Components"
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "scenarioComponentPanel",
+        "contents": "Scanning workspace for components...\n\nThis may take a few seconds.",
+        "when": "scenarioTools.scanning"
+      }
+    ],
     "menus": {
       "view/title": [
         {
           "command": "scenarioTools.refreshExplorer",
-          "when": "view == scenarioModuleExplorer",
+          "when": "view == scenarioComponentPanel",
           "group": "navigation"
         },
         {
           "command": "scenarioTools.openModuleCatalog",
-          "when": "view == scenarioModuleExplorer",
+          "when": "view == scenarioComponentPanel",
           "group": "navigation@2"
         },
         {
           "command": "scenarioTools.toggleInfrastructure",
-          "when": "view == scenarioModuleExplorer || view == scenarioExplorer",
+          "when": "view == scenarioComponentPanel",
           "group": "navigation@3"
         }
       ],
       "view/item/context": [
         {
           "command": "scenarioTools.openComponentCanvas",
-          "when": "(view == scenarioModuleExplorer || view == scenarioExplorer) && (viewItem == scenario-component || viewItem == scenario-scenario)",
+          "when": "view == scenarioComponentPanel && (viewItem == scenario-component || viewItem == scenario-scenario)",
           "group": "inline"
         }
       ],

@@ -1,10 +1,24 @@
 import type { PropSchemaField } from "scenario-core";
+import {
+  FALLBACK_COMPANY_A,
+  FALLBACK_COMPANY_B,
+  FALLBACK_DATE,
+  FALLBACK_NAME,
+  FALLBACK_VEHICLE,
+  fallbackIdForKey,
+  fallbackNameForKey,
+  makeGenericDateRange,
+  makeGenericDistributionRows,
+  makeGenericFilters,
+  makeGenericIndexedBreakdown,
+  makeGenericJourneyItem,
+} from "./fallback-data.js";
 
 /* ── Prop inference result types ── */
 
 export type PropConfidence = "exact" | "inferred" | "fallback";
 export type PropInferenceSource = "source-analysis" | "name-pattern" | "type-hint" | "default-value";
-export type PropCategory = "discriminant" | "enum-like" | "callback" | "object" | "collection" | "scalar" | "unknown";
+export type PropCategory = "discriminant" | "enum-like" | "callback" | "node" | "object" | "collection" | "scalar" | "unknown";
 
 export interface PropInferenceResult {
   value: unknown;
@@ -23,12 +37,47 @@ const COLLECTION_NAMES = new Set([
   "items", "data", "options", "rows", "columns", "entries", "records", "list", "results",
 ]);
 
+/** Prop names that are callbacks even without an "on" prefix. */
+const CALLBACK_SUFFIXES = ["Callback", "Handler", "Listener", "Action", "Fn"];
+
+/** Prop names that typically hold renderable React content (ReactNode / JSX). */
+const NODE_PROP_NAMES = new Set([
+  "children", "icon", "label", "title", "header", "footer",
+  "prefix", "suffix", "addonBefore", "addonAfter", "extra",
+  "overlay", "content", "description", "tooltip", "placeholder",
+  "emptyText", "fallback", "loading", "skeleton", "avatar",
+  "startAdornment", "endAdornment", "renderItem", "render",
+]);
+
 export function classifyProp(propName: string, field?: Pick<PropSchemaField, "type" | "values">): PropCategory {
-  if (/^on[A-Z]/.test(propName)) {
+  // Explicit function type from parser
+  if (field?.type === "function") {
+    return "callback";
+  }
+
+  // Explicit node type from parser
+  if (field?.type === "node") {
+    return "node";
+  }
+
+  // Name-based callback detection: onX, handleX, or callback suffixes
+  if (/^on[A-Z]/.test(propName) || /^handle[A-Z]/.test(propName)) {
+    return "callback";
+  }
+  if (CALLBACK_SUFFIXES.some((suffix) => propName.endsWith(suffix))) {
     return "callback";
   }
 
   const lower = propName.toLowerCase();
+
+  // Name-based node detection for unknown-typed props
+  if (field?.type === "unknown" && NODE_PROP_NAMES.has(propName)) {
+    return "node";
+  }
+  // Prop names ending in common renderable suffixes
+  if (field?.type === "unknown" && /^(render[A-Z]|slot[A-Z])/.test(propName)) {
+    return "node";
+  }
 
   if (DISCRIMINANT_NAMES.has(lower) || /(variant|size|status|mode|type|view|kind|theme|color)$/i.test(propName)) {
     return "discriminant";
@@ -57,20 +106,27 @@ export function classifyProp(propName: string, field?: Pick<PropSchemaField, "ty
 
 export function defaultScalarForKey(key: string): unknown {
   const lower = key.toLowerCase();
+  if (
+    lower === "open" ||
+    lower === "isopen" ||
+    lower === "canpreview" ||
+    lower === "visible" ||
+    lower === "isvisible" ||
+    lower === "show" ||
+    lower === "isshown"
+  ) {
+    return true;
+  }
   if (lower.includes("id")) {
-    if (lower.includes("location")) return "loc-001";
-    if (lower.includes("journey")) return "JRNY-1024";
-    if (lower.includes("transporter")) return "transporter-001";
-    return `${lower}-001`;
+    return fallbackIdForKey(key);
   }
   if (lower.includes("name")) {
-    if (lower.includes("location")) return "Mumbai Hub";
-    return "Sample Name";
+    return fallbackNameForKey(key);
   }
-  if (lower.includes("vehicle")) return "MH-12-AB-1024";
+  if (lower.includes("vehicle")) return FALLBACK_VEHICLE;
   if (lower.includes("delay") || lower.includes("minute") || lower.includes("count")) return 180;
-  if (lower.includes("date")) return "2026-03-12";
-  if (lower.includes("time")) return "09:30";
+  if (lower.includes("date")) return FALLBACK_DATE;
+  if (lower.includes("time")) return "09:00";
   if (lower.includes("status")) return "delayed";
   if (lower === "variant") return "default";
   if (lower.includes("activetab") || lower === "tab") return "summary";
@@ -78,8 +134,8 @@ export function defaultScalarForKey(key: string): unknown {
   if (lower.includes("view")) return "overview";
   if (lower.includes("type")) return "default";
   if (lower.includes("size")) return "md";
-  if (lower.includes("transporter")) return "Acme Logistics";
-  if (lower.includes("consignee")) return "Northwind Retail";
+  if (lower.includes("transporter")) return FALLBACK_COMPANY_A;
+  if (lower.includes("consignee")) return FALLBACK_COMPANY_B;
   if (lower.startsWith("is") || lower.startsWith("has") || lower.startsWith("show")) return false;
   return `${key}`;
 }
@@ -137,26 +193,40 @@ function inferScalarMockFromSource(sourceText: string, propName: string): unknow
 }
 
 function inferLiteralUnionFromSource(sourceText: string, propName: string): string | undefined {
-  const patterns = [
-    new RegExp(`\\b${propName}\\s*:\\s*([^\\n;=]+)`, "m"),
-    new RegExp(`type\\s+[A-Za-z0-9_]+\\s*=\\s*([^\\n;]+)`, "g"),
-  ];
+  // Pattern 1: direct type annotation for this prop: `propName: 'a' | 'b'`
+  const directPattern = new RegExp(`\\b${propName}\\s*:\\s*([^\\n;=]+)`, "m");
+  const direct = sourceText.match(directPattern);
 
-  const candidates: string[] = [];
-  const direct = sourceText.match(patterns[0]);
-  if (direct?.[1]) candidates.push(direct[1]);
-  for (const match of sourceText.matchAll(patterns[1])) {
-    if (match[1]) candidates.push(match[1]);
-  }
-
-  for (const candidate of candidates) {
-    const values = Array.from(candidate.matchAll(/['"]([^'"]+)['"]/g))
+  if (direct?.[1]) {
+    // Check for inline string literals: `propName: 'a' | 'b'`
+    const inlineValues = Array.from(direct[1].matchAll(/['"]([^'"]+)['"]/g))
       .map((match) => match[1])
       .filter(Boolean);
-    if (values.length > 0) {
+    if (inlineValues.length > 0) {
       const preferred = ["default", "all", "summary", "overview", "details", "primary"];
-      const match = preferred.find((value) => values.includes(value));
-      return match || values[0];
+      const match = preferred.find((value) => inlineValues.includes(value));
+      return match || inlineValues[0];
+    }
+
+    // If the annotation references a type alias (e.g. `role: Role`),
+    // resolve only that specific type alias
+    const typeRef = direct[1].trim().replace(/\s*[|}\]);,].*/, "").trim();
+    if (/^[A-Z][A-Za-z0-9_]*$/.test(typeRef)) {
+      const aliasPattern = new RegExp(
+        `type\\s+${typeRef}\\s*=\\s*([^\\n;]+)`,
+        "m",
+      );
+      const aliasMatch = sourceText.match(aliasPattern);
+      if (aliasMatch?.[1]) {
+        const aliasValues = Array.from(aliasMatch[1].matchAll(/['"]([^'"]+)['"]/g))
+          .map((match) => match[1])
+          .filter(Boolean);
+        if (aliasValues.length > 0) {
+          const preferred = ["default", "all", "summary", "overview", "details", "primary"];
+          const match = preferred.find((value) => aliasValues.includes(value));
+          return match || aliasValues[0];
+        }
+      }
     }
   }
 
@@ -240,9 +310,10 @@ export function inferIndexedFields(sourceText: string, propName: string): Set<st
 /** Infer object shape from destructuring patterns like `const { x, y, z } = props.config` */
 export function inferDestructuredShape(sourceText: string, propName: string): Record<string, unknown> | undefined {
   // Match: const { a, b, c } = propName  OR  const { a, b, c } = props.propName
+  // NOTE: only use prop-specific patterns — generic arrow fn destructuring is too
+  // broad and matches unrelated destructuring (e.g. component props).
   const destructurePatterns = [
     new RegExp(`(?:const|let|var)\\s+\\{\\s*([^}]+)\\}\\s*=\\s*(?:props\\.)?${propName}\\b`, "g"),
-    new RegExp(`\\(\\s*\\{\\s*([^}]+)\\}\\s*\\)\\s*=>`, "g"), // arrow fn destructuring (for inline usage)
   ];
 
   const fields = new Set<string>();
@@ -375,20 +446,9 @@ export function inferObjectMockFromSource(sourceText: string, propName: string):
       assignNestedValue(result, [first, second], defaultScalarForKey(second));
     } else if (collectionFields.has(first)) {
       if (first.toLowerCase().includes("distribution")) {
-        result[first] = [
-          { alert: "long_stoppage", label: "Long Stoppage", count: 42 },
-          { alert: "stop_breach", label: "Stop Breach", count: 18 },
-        ];
+        result[first] = makeGenericDistributionRows();
       } else if (first.toLowerCase().includes("journey")) {
-        result[first] = [
-          {
-            journeyId: "JRNY-1024",
-            vehicleNumber: "MH-12-AB-1024",
-            alerts: ["long_stoppage"],
-            transporter: "Acme Logistics",
-            delayMinutes: 180,
-          },
-        ];
+        result[first] = makeGenericJourneyItem();
       } else if (first.toLowerCase().includes("alert")) {
         result[first] = ["critical", "delay"];
       } else {
@@ -397,25 +457,7 @@ export function inferObjectMockFromSource(sourceText: string, propName: string):
         result[first] = itemShape ? [itemShape] : [];
       }
     } else if (indexedFields.has(first)) {
-      result[first] = {
-        transporter: [
-          {
-            key: "acme-logistics",
-            label: "Acme Logistics",
-            counts: {
-              long_stoppage: 22,
-              stop_breach: 12,
-              route_deviation: 6,
-              eway_bill: 3,
-              diversion: 1,
-            },
-            total: 44,
-          },
-        ],
-        route: [],
-        branch: [],
-        consignee: [],
-      };
+      result[first] = makeGenericIndexedBreakdown();
     } else if (!(first in result)) {
       result[first] = defaultScalarForKey(first);
     }
@@ -446,24 +488,10 @@ export function inferObjectMockFromSource(sourceText: string, propName: string):
   if (!found) {
     const lower = propName.toLowerCase();
     if (lower.includes("globalfilters") || lower === "filters" || lower.endsWith("filters")) {
-      return {
-        locationId: "all-locations",
-        locationName: "All Locations",
-        transporterId: "all-transporters",
-        transporterName: "All Transporters",
-        entityType: "all",
-        priority: [],
-        dateRange: {
-          start: new Date("2026-03-01T00:00:00.000Z"),
-          end: new Date("2026-03-07T00:00:00.000Z"),
-        },
-      };
+      return makeGenericFilters();
     }
     if (lower.includes("daterange")) {
-      return {
-        start: new Date("2026-03-01T00:00:00.000Z"),
-        end: new Date("2026-03-07T00:00:00.000Z"),
-      };
+      return makeGenericDateRange();
     }
   }
 
@@ -533,6 +561,16 @@ export function inferPropWithMetadata(
     };
   }
 
+  // ReactNode / renderable content: use null (safe for React)
+  if (category === "node") {
+    return {
+      value: null,
+      confidence: "exact",
+      source: "name-pattern",
+      reason: `Renderable prop "${propName}" set to null. Objects would crash React.`,
+    };
+  }
+
   // Enum-like: use first value
   if (category === "enum-like" && field?.values?.[0]) {
     return {
@@ -597,17 +635,9 @@ export function inferPropWithMetadata(
     };
   }
 
-  // Unknown type: try object then scalar
+  // Unknown type: try scalar first (equality comparisons are more reliable
+  // than speculative property-access object inference)
   if (field?.type === "unknown") {
-    const objectCandidate = inferObjectMockFromSource(sourceText, propName);
-    if (objectCandidate) {
-      return {
-        value: objectCandidate,
-        confidence: "inferred",
-        source: "source-analysis",
-        reason: `Prop "${propName}" inferred as object from source access patterns.`,
-      };
-    }
     const scalar = inferScalarMockFromSource(sourceText, propName);
     if (scalar !== undefined) {
       return {
@@ -615,6 +645,15 @@ export function inferPropWithMetadata(
         confidence: "inferred",
         source: "source-analysis",
         reason: `Prop "${propName}" inferred as scalar from source comparisons.`,
+      };
+    }
+    const objectCandidate = inferObjectMockFromSource(sourceText, propName);
+    if (objectCandidate) {
+      return {
+        value: objectCandidate,
+        confidence: "inferred",
+        source: "source-analysis",
+        reason: `Prop "${propName}" inferred as object from source access patterns.`,
       };
     }
   }
@@ -665,23 +704,21 @@ function inferCollectionShapeFromSource(sourceText: string, propName: string): u
 
 export function inferPreviewPropFallback(
   propName: string,
-  field?: Pick<PropSchemaField, "type">,
+  field?: Pick<PropSchemaField, "type" | "values">,
 ): unknown {
+  // Never fabricate values for function or renderable props
+  if (field?.type === "function" || field?.type === "node") {
+    return undefined;
+  }
+  const category = classifyProp(propName, field as Pick<PropSchemaField, "type" | "values"> | undefined);
+  if (category === "callback" || category === "node") {
+    return undefined;
+  }
+
   const lower = propName.toLowerCase();
   if (field?.type === "object") {
     if (lower.includes("globalfilters") || lower === "filters" || lower.endsWith("filters")) {
-      return {
-        locationId: "all-locations",
-        locationName: "All Locations",
-        transporterId: "all-transporters",
-        transporterName: "All Transporters",
-        entityType: "all",
-        priority: [],
-        dateRange: {
-          start: new Date("2026-03-01T00:00:00.000Z"),
-          end: new Date("2026-03-07T00:00:00.000Z"),
-        },
-      };
+      return makeGenericFilters();
     }
   }
   if (field?.type === "unknown") {
@@ -695,19 +732,92 @@ export function inferPreviewPropFallback(
 export function inferPropValueFromSource(
   sourceText: string,
   propName: string,
-  field?: Pick<PropSchemaField, "type">,
+  field?: Pick<PropSchemaField, "type" | "values">,
 ): unknown {
+  // Never infer values for function or renderable props
+  if (field?.type === "function" || field?.type === "node") {
+    return undefined;
+  }
+
+  // Also guard by name even if the type is "unknown"
+  const category = classifyProp(propName, field as Pick<PropSchemaField, "type" | "values"> | undefined);
+  if (category === "callback" || category === "node") {
+    return undefined;
+  }
+
   if (field?.type === "object") {
     return inferObjectMockFromSource(sourceText, propName) ?? inferPreviewPropFallback(propName, field);
   }
 
   if (field?.type === "unknown") {
+    const scalar = inferScalarMockFromSource(sourceText, propName);
+    if (scalar !== undefined) {
+      return scalar;
+    }
     const objectCandidate = inferObjectMockFromSource(sourceText, propName);
     if (objectCandidate) {
       return objectCandidate;
     }
-    return inferScalarMockFromSource(sourceText, propName) ?? inferPreviewPropFallback(propName, field);
+    return inferPreviewPropFallback(propName, field);
   }
 
   return undefined;
+}
+
+/* ── Sidecar prop sanitizer ── */
+
+/**
+ * Known-bad placeholder object that old inference wrote into sidecars.
+ * Any prop whose value is exactly this shape should be stripped.
+ */
+function isStubPlaceholder(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  return keys.length === 2 && record.label === "label" && record.value === "value";
+}
+
+/**
+ * Strip known-bad placeholder objects from scenario props.
+ * Also strips placeholders nested at the top level of data objects
+ * (e.g. `item.label` / `item.value` leftover fields).
+ *
+ * Call this on `{ ...scenario.conditions, ...scenario.props }` before
+ * passing to preview or canvas display.
+ */
+export function sanitizeSidecarProps(
+  props: Record<string, unknown>,
+  propSchema?: Record<string, { type: string }>,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (isStubPlaceholder(value)) {
+      // Decide replacement based on prop category
+      const field = propSchema?.[key];
+      const category = classifyProp(key, field as Pick<PropSchemaField, "type" | "values"> | undefined);
+      if (category === "callback") {
+        // Callbacks are stubbed at runtime — omit from static props
+        continue;
+      }
+      if (category === "node") {
+        result[key] = null;
+        continue;
+      }
+      // For other types, omit the bad placeholder entirely
+      continue;
+    }
+    // Strip nested stubs from top-level data objects
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      if ("label" in record && record.label === "label" && "value" in record && record.value === "value") {
+        const cleaned = { ...record };
+        delete cleaned.label;
+        delete cleaned.value;
+        result[key] = Object.keys(cleaned).length > 0 ? cleaned : value;
+        continue;
+      }
+    }
+    result[key] = value;
+  }
+  return result;
 }

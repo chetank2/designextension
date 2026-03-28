@@ -12,6 +12,8 @@ import {
   inferPropWithMetadata,
 } from "./mock-inference.js";
 
+const VISIBILITY_PROPS = /^(open|isOpen|canPreview|visible|isVisible|show|isShown|expanded|isExpanded)$/i;
+
 function startCase(value: string): string {
   return value
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -44,7 +46,7 @@ function buildDefaultSuggestion(entry: ComponentRegistryEntry, sourceText?: stri
       if (field.type === "enum" && field.values?.[0]) {
         conditions[propName] = field.values[0];
       } else if (field.type === "boolean") {
-        conditions[propName] = false;
+        conditions[propName] = VISIBILITY_PROPS.test(propName) ? true : false;
       }
       continue;
     }
@@ -60,7 +62,7 @@ function buildDefaultSuggestion(entry: ComponentRegistryEntry, sourceText?: stri
       } else if (field.type === "number") {
         props[propName] = 0;
       } else if (field.type === "boolean") {
-        props[propName] = false;
+        props[propName] = VISIBILITY_PROPS.test(propName) ? true : false;
       } else if (field.type === "enum" && field.values?.[0]) {
         props[propName] = field.values[0];
       } else if (field.type === "array") {

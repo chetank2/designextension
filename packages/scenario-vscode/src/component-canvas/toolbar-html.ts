@@ -12,9 +12,9 @@ export function getToolbarHtml(
                 <span class="toolbar-badge" id="selection-breadcrumb">No variant</span>
                 <span class="toolbar-badge" id="selection-confidence">Unknown</span>
                 <div class="toolbar-spacer"></div>
-                <button id="save-variant-btn" class="toolbar-btn-sm toolbar-btn-primary" disabled>${renderCanvasIcon("save", 14, "btn-icon")}<span>Save</span></button>
-                <button id="save-as-new-variant-btn" class="toolbar-btn-sm" disabled>${renderCanvasIcon("save-as", 14, "btn-icon")}<span>Save as New</span></button>
-                <button id="sync-to-code-btn" class="toolbar-btn-sm toolbar-btn-accent" disabled>${renderCanvasIcon("sync", 14, "btn-icon")}<span>Sync to Code</span></button>
+                <button id="save-variant-btn" class="toolbar-btn-sm toolbar-btn-primary" disabled title="Save changes to this variant's sidecar file">${renderCanvasIcon("save", 14, "btn-icon")}<span>Save</span></button>
+                <button id="save-as-new-variant-btn" class="toolbar-btn-sm" disabled title="Create a new variant from current edits">${renderCanvasIcon("save-as", 14, "btn-icon")}<span>Save as New</span></button>
+                <button id="sync-to-code-btn" class="toolbar-btn-sm toolbar-btn-accent" disabled title="Apply visual changes back to source code">${renderCanvasIcon("sync", 14, "btn-icon")}<span>Sync to Code</span></button>
                 <span id="sync-status-badge" class="sync-status-badge" style="display:none;"></span>
                 <details class="toolbar-menu">
                   <summary class="toolbar-btn-sm toolbar-menu-trigger">${renderCanvasIcon("more", 14, "btn-icon")}<span>More</span></summary>
@@ -28,28 +28,26 @@ export function getToolbarHtml(
                 </details>
               </div>
               <div class="toolbar-row">
-                <div class="segmented-tabs" id="main-tabs">
-                  <button class="seg-tab active" data-tab="canvas">Design</button>
-                  <button class="seg-tab" data-tab="preview">Preview</button>
-                </div>
+                <button class="toolbar-toggle" data-toggle="preview-overlay">${renderCanvasIcon("preview", 14, "btn-icon")}<span>Preview Overlay</span></button>
                 <button id="zoom-out" class="toolbar-btn-sm">${renderCanvasIcon("zoom-out", 14, "btn-icon")}</button>
                 <span class="toolbar-badge" id="zoom-value">100%</span>
                 <button id="zoom-in" class="toolbar-btn-sm">${renderCanvasIcon("zoom-in", 14, "btn-icon")}</button>
                 <button id="zoom-fit" class="toolbar-btn-sm">${renderCanvasIcon("zoom-fit", 14, "btn-icon")}<span>Fit</span></button>
+                <button id="undo-btn" class="toolbar-btn-sm" disabled title="Undo (Cmd/Ctrl+Z)">${renderCanvasIcon("undo", 14, "btn-icon")}</button>
+                <button id="redo-btn" class="toolbar-btn-sm" disabled title="Redo (Cmd/Ctrl+Shift+Z)">${renderCanvasIcon("redo", 14, "btn-icon")}</button>
                 <div class="toolbar-group" id="canvas-controls">
-                  <button class="view-mode-btn" data-mode="matrix" title="Matrix View">${renderCanvasIcon("matrix", 14, "btn-icon")}<span>Matrix</span></button>
-                  <button class="view-mode-btn" data-mode="strip" title="Strip View">${renderCanvasIcon("strip", 14, "btn-icon")}<span>Strip</span></button>
-                  <button class="view-mode-btn" data-mode="detail" title="Detail View">${renderCanvasIcon("detail", 14, "btn-icon")}<span>Detail</span></button>
+                  <button class="view-mode-btn" data-mode="matrix" title="View all variants in a grid">${renderCanvasIcon("matrix", 14, "btn-icon")}<span>Matrix</span></button>
+                  <button class="view-mode-btn" data-mode="strip" title="View variants in a scrollable list">${renderCanvasIcon("strip", 14, "btn-icon")}<span>Strip</span></button>
+                  <button class="view-mode-btn" data-mode="detail" title="Focus on one variant at a time">${renderCanvasIcon("detail", 14, "btn-icon")}<span>Detail</span></button>
                 </div>
                 <div class="toolbar-spacer"></div>
                 <button class="toolbar-toggle active" data-toggle="warnings">${renderCanvasIcon("warning", 14, "btn-icon")}<span>Warnings</span></button>
                 <button class="toolbar-toggle active" data-toggle="placeholders">${renderCanvasIcon("placeholder", 14, "btn-icon")}<span>Placeholders</span></button>
                 <button class="toolbar-toggle" data-toggle="raw-labels">${renderCanvasIcon("layers", 14, "btn-icon")}<span>Raw Labels</span></button>
-                <div class="toolbar-group preview-toolbar" id="preview-controls" style="display:none;">
-                  <span class="preview-url" id="preview-url-display">${previewUrl ? previewUrl.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "http://localhost:5173"}</span>
-                  <button id="preview-reload" class="toolbar-btn-sm">${renderCanvasIcon("sync", 14, "btn-icon")}<span>Reload</span></button>
-                  <button id="preview-open-external" class="toolbar-btn-sm">${renderCanvasIcon("preview", 14, "btn-icon")}<span>Open External</span></button>
-                  <button id="preview-capture" class="toolbar-btn-sm">${renderCanvasIcon("capture", 14, "btn-icon")}<span>Capture Props</span></button>
+                <div class="toolbar-group preview-toolbar" id="preview-controls">
+                  <button id="preview-reload" class="toolbar-btn-sm" title="Reload preview iframe">${renderCanvasIcon("sync", 14, "btn-icon")}<span>Reload</span></button>
+                  <button id="preview-open-external" class="toolbar-btn-sm" title="Open preview in external browser">${renderCanvasIcon("preview", 14, "btn-icon")}<span>Open External</span></button>
+                  <button id="preview-capture" class="toolbar-btn-sm" title="Capture props from live preview">${renderCanvasIcon("capture", 14, "btn-icon")}<span>Capture Props</span></button>
                 </div>
               </div>
             </div>

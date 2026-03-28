@@ -1,8 +1,11 @@
 import * as vscode from "vscode";
-import { applyCapturedDataFromMessage } from "./capture-bridge.js";
+import type { ComponentScenarioFile } from "scenario-core";
+import { applyCapturedDataFromMessage, saveRuntimeCaptureFromMessage } from "./capture-bridge.js";
+import { loadJsonFile } from "./scanner.js";
+import { ensurePreviewBaseUrl } from "./preview/config.js";
+import { getPreviewUrlPlaceholder } from "./preview/resolve-url.js";
 
 const LAST_PREVIEW_URL_KEY = "scenarioTools.lastLivePreviewUrl";
-const DEFAULT_PREVIEW_URL = "http://localhost:5173";
 
 function buildLivePreviewHtml(url: string, schemaPath?: string, sidecarPath?: string, scenarioName?: string): string {
   const nonce = String(Date.now());
@@ -228,6 +231,7 @@ function buildLivePreviewHtml(url: string, schemaPath?: string, sidecarPath?: st
             vscode.postMessage({
               type: "captured-props",
               captured: event.data.captured,
+              runtimeCapture: event.data.runtimeCapture,
               sidecarPath: ${JSON.stringify(sidecarPath ?? null)},
               scenarioName: ${JSON.stringify(scenarioName ?? null)},
             });
@@ -245,27 +249,14 @@ export async function openLivePreview(
   sidecarPath?: string,
   scenarioName?: string,
 ): Promise<void> {
-  const resolvedUrl = url ?? await vscode.window.showInputBox({
-    title: "Open live app preview",
-    prompt: "Enter the running app URL to preview inside VS Code",
-    value: context.workspaceState.get<string>(LAST_PREVIEW_URL_KEY, DEFAULT_PREVIEW_URL),
-    valueSelection: [0, context.workspaceState.get<string>(LAST_PREVIEW_URL_KEY, DEFAULT_PREVIEW_URL).length],
-    placeHolder: "http://localhost:5173",
-    ignoreFocusOut: true,
-    validateInput: (value) => {
-      if (!value.trim()) {
-        return "A preview URL is required.";
-      }
-
-      try {
-        // eslint-disable-next-line no-new
-        new URL(value);
-        return undefined;
-      } catch {
-        return "Enter a valid absolute URL, for example http://localhost:5173";
-      }
-    },
-  });
+  const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const resolvedUrl = url
+    ?? (workspaceRoot ? await ensurePreviewBaseUrl(workspaceRoot, {
+      title: "Set live app URL",
+      prompt: "Start your app locally, then enter the base URL where the app is running.",
+      placeHolder: getPreviewUrlPlaceholder(),
+    }) : undefined)
+    ?? context.workspaceState.get<string>(LAST_PREVIEW_URL_KEY);
 
   if (!resolvedUrl) {
     return;
@@ -286,6 +277,7 @@ export async function openLivePreview(
     type: string;
     url?: string;
     captured?: Record<string, unknown>;
+    runtimeCapture?: Record<string, unknown>;
     message?: string;
     schemaPath?: string | null;
     sidecarPath?: string | null;
@@ -299,10 +291,20 @@ export async function openLivePreview(
         message.captured as Record<string, Array<{ props: Record<string, unknown>; capturedAt: string }>>,
         { sidecarPath: message.sidecarPath ?? undefined, scenarioName: message.scenarioName ?? undefined },
       );
+      if (message.runtimeCapture && sidecarPath && scenarioName) {
+        await saveRuntimeCaptureFromMessage(
+          message.runtimeCapture as never,
+          {
+            sidecarPath,
+            scenarioName,
+            componentId: (await loadJsonFile<ComponentScenarioFile>(sidecarPath)).componentId,
+          },
+        );
+      }
       void vscode.window.showInformationMessage(
         count > 0
-          ? `Captured real props into ${count} sidecar(s). Refresh the explorer to see updated previews.`
-          : "No matching component props found in this preview. Make sure the capture bridge is loaded and components have rendered.",
+          ? `Captured real props into ${count} sidecar(s). Runtime snapshot saved for this scenario.`
+          : "No matching component props found in this preview. Runtime snapshot was still saved if the bridge was loaded.",
       );
     }
     if (message.type === "open-schema") {

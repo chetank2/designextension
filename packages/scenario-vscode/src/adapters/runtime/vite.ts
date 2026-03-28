@@ -34,7 +34,9 @@ export const viteRuntimeAdapter: RuntimeAdapter = {
     // Future: move shell generation here entirely
   },
 
-  getPreviewUrl(input: PreviewUrlInput): string {
-    return `http://localhost:5173/scenario-preview.html?scenarioToolsVersion=${encodeURIComponent(input.generatorVersion)}&t=${Date.now()}`;
+  getPreviewUrl(input: PreviewUrlInput): string | undefined {
+    const base = (input.baseUrl ?? "").replace(/\/+$/, "");
+    if (!base) return undefined;
+    return `${base}/scenario-preview.html?scenarioToolsVersion=${encodeURIComponent(input.generatorVersion)}&t=${Date.now()}`;
   },
 };

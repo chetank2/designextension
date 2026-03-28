@@ -64,7 +64,160 @@ export function getRendererScript(_nonce: string): string {
           return node.strokes && node.strokes[0] ? node.strokes[0] : undefined;
         }
 
+        function isRuntimeBackedNode(node) {
+          return !!(node && node.source && (node.source.schemaSource === "runtime" || node.source.schemaSource === "hybrid"));
+        }
+
+        function runtimeSemanticKind(node) {
+          return node && node.styleHints && node.styleHints.runtimeSemanticKind ? String(node.styleHints.runtimeSemanticKind).toLowerCase() : "";
+        }
+
+        function runtimeTagName(node) {
+          return node && node.source && node.source.runtimeTag ? String(node.source.runtimeTag).toLowerCase() : "";
+        }
+
+        function isVoidRuntimeTag(tag) {
+          return ["input", "img", "br", "hr", "meta", "link"].includes(tag);
+        }
+
+        function createRuntimeElement(node) {
+          const tag = runtimeTagName(node);
+          const semantic = runtimeSemanticKind(node);
+          if (!tag) return null;
+          var preferred = tag;
+          if (semantic === "badge") preferred = "span";
+          else if (semantic === "alert") preferred = "section";
+          else if (semantic === "tab") preferred = "button";
+          else if (semantic === "table") preferred = "table";
+          else if (semantic === "thead") preferred = "thead";
+          else if (semantic === "tbody") preferred = "tbody";
+          else if (semantic === "row") preferred = "tr";
+          else if (semantic === "header-cell") preferred = "th";
+          else if (semantic === "cell") preferred = "td";
+          const allowed = [
+            "div","span","section","article","main","aside","header","footer","nav","form",
+            "button","label","input","textarea","select","option",
+            "table","thead","tbody","tr","td","th",
+            "ul","ol","li","p","h1","h2","h3","h4","h5","h6",
+            "a","img"
+          ];
+          const safeTag = allowed.includes(preferred) ? preferred : "div";
+          const el = document.createElement(safeTag);
+          el.classList.add("runtime-node");
+          if (safeTag === "button") el.type = "button";
+          if (safeTag === "input") {
+            el.type = (node.styleHints && node.styleHints.runtimeInputType) || "text";
+            el.value = (node.styleHints && node.styleHints.runtimeValue) || "";
+            if (node.styleHints && node.styleHints.runtimePlaceholder) el.placeholder = node.styleHints.runtimePlaceholder;
+            el.readOnly = true;
+          } else if (safeTag === "textarea") {
+            el.value = (node.styleHints && node.styleHints.runtimeValue) || (node.styleHints && node.styleHints.runtimeTextContent) || "";
+            if (node.styleHints && node.styleHints.runtimePlaceholder) el.placeholder = node.styleHints.runtimePlaceholder;
+            el.readOnly = true;
+          } else if (safeTag === "select") {
+            var option = document.createElement("option");
+            option.textContent = (node.styleHints && (node.styleHints.runtimeValue || node.styleHints.runtimeTextContent)) || "";
+            option.selected = true;
+            el.appendChild(option);
+            el.disabled = true;
+          } else if (safeTag === "img") {
+            if (node.styleHints && node.styleHints.runtimeSrc) el.src = node.styleHints.runtimeSrc;
+            el.alt = (node.styleHints && node.styleHints.runtimeAlt) || node.alt || "";
+          } else if (safeTag === "a") {
+            if (node.styleHints && node.styleHints.runtimeHref) el.href = node.styleHints.runtimeHref;
+          }
+          if (node.source && node.source.runtimeRole) el.setAttribute("role", node.source.runtimeRole);
+          if (node.styleHints && node.styleHints.runtimeSelected) el.setAttribute("aria-selected", "true");
+          if (node.styleHints && node.styleHints.runtimeExpanded != null) el.setAttribute("aria-expanded", node.styleHints.runtimeExpanded ? "true" : "false");
+          if (node.styleHints && node.styleHints.runtimeChecked != null) el.setAttribute("aria-checked", node.styleHints.runtimeChecked ? "true" : "false");
+          if (node.styleHints && node.styleHints.runtimeDisabled) {
+            el.setAttribute("aria-disabled", "true");
+            if ("disabled" in el) el.disabled = true;
+          }
+          return el;
+        }
+
+        function nodeTextValue(node) {
+          return (node && node.styleHints && (node.styleHints.runtimeTextContent || node.styleHints.runtimeValue || node.styleHints.runtimePlaceholder))
+            || node.label
+            || node.name
+            || "";
+        }
+
+        function looksLikeDrawerClose(node) {
+          const text = String(nodeTextValue(node) || "").toLowerCase();
+          const className = String((node.styleHints && node.styleHints.runtimeClassName) || "").toLowerCase();
+          return /close|dismiss/.test(text) || /close|dismiss|icon-button/.test(className);
+        }
+
+        function looksLikeDrawerHeader(node) {
+          if (!isRuntimeBackedNode(node) || node.type !== "frame") return false;
+          const tag = runtimeTagName(node);
+          const className = String((node.styleHints && node.styleHints.runtimeClassName) || "").toLowerCase();
+          if (tag === "header") return true;
+          if (/drawer/.test(className) && /header|title|toolbar/.test(className)) return true;
+          if (!node.children || node.children.length < 2 || node.children.length > 4) return false;
+          const hasClose = node.children.some(function(child) { return child.type === "frame" && looksLikeDrawerClose(child); });
+          const hasTitle = node.children.some(function(child) {
+            const value = String(nodeTextValue(child) || "");
+            return !!value && value.length > 2;
+          });
+          return hasClose && hasTitle;
+        }
+
+        function applyRuntimeSemanticStyles(element, node) {
+          if (!isRuntimeBackedNode(node)) return;
+          const semantic = runtimeSemanticKind(node);
+          const tag = runtimeTagName(node);
+          const css = node.styleHints && node.styleHints.css ? node.styleHints.css : {};
+          const className = String((node.styleHints && node.styleHints.runtimeClassName) || "").toLowerCase();
+          if (semantic) element.classList.add("runtime-" + semantic);
+          if (semantic === "badge") {
+            element.classList.add("runtime-badge");
+            if (!css.padding && !node.padding) element.style.padding = "6px 12px";
+            if (!css.borderRadius && node.radius == null) element.style.borderRadius = "999px";
+            if (!css.display) element.style.display = "inline-flex";
+            element.style.whiteSpace = "nowrap";
+          }
+          if (semantic === "alert") {
+            element.classList.add("runtime-alert");
+            if (!css.padding && !node.padding) element.style.padding = "14px 16px";
+          }
+          if (semantic === "tablist" || node.source && node.source.runtimeRole === "tablist") {
+            element.classList.add("runtime-tablist");
+            if (!css.display) element.style.display = "flex";
+            if (!css.flexDirection) element.style.flexDirection = "row";
+            if (!css.alignItems) element.style.alignItems = "stretch";
+          }
+          if (semantic === "tab" || node.source && node.source.runtimeRole === "tab") {
+            element.classList.add("runtime-tab");
+            if (node.styleHints && node.styleHints.runtimeSelected) element.classList.add("runtime-tab-active");
+            if (!css.display) element.style.display = "inline-flex";
+            if (!css.alignItems) element.style.alignItems = "center";
+            if (!css.backgroundColor && !(node.fills && node.fills.length)) element.style.background = "transparent";
+            if (!css.padding && !node.padding) element.style.padding = "10px 14px";
+          }
+          if (semantic === "table") element.classList.add("runtime-table");
+          if (semantic === "header-cell") element.classList.add("runtime-header-cell");
+          if (semantic === "cell") element.classList.add("runtime-cell");
+          if (semantic === "row") element.classList.add("runtime-row");
+          if (looksLikeDrawerHeader(node)) {
+            element.classList.add("runtime-drawer-header");
+            if (!css.display) element.style.display = "flex";
+            if (!css.alignItems) element.style.alignItems = "center";
+            if (!css.justifyContent) element.style.justifyContent = "space-between";
+          }
+          if (tag === "button" && looksLikeDrawerClose(node)) {
+            element.classList.add("runtime-close-button");
+          }
+          if ((semantic === "input" || semantic === "textarea" || semantic === "select" || tag === "input" || tag === "textarea" || tag === "select")) {
+            element.classList.add("runtime-form-control");
+          }
+          if (/badge|chip|pill|status/.test(className)) element.classList.add("runtime-badge");
+        }
+
         function applyGenericStyles(element, node) {
+          const runtimeBacked = isRuntimeBackedNode(node);
           const hasExplicitFill = !!(node.fills && node.fills.length > 0);
           const hasExplicitStroke = !!(node.strokes && node.strokes.length > 0);
           const hasExplicitTextColor = node.type === "text" && !!node.color;
@@ -87,8 +240,16 @@ export function getRendererScript(_nonce: string): string {
           }
           const width = cssSize(node.width);
           const height = cssSize(node.height);
-          if (width) element.style.width = width;
-          if (height) element.style.height = height;
+          // For runtime-captured nodes, skip absolute pixel dimensions on the root
+          // and on large containers — let flex layout handle sizing naturally.
+          // The viewport-sized widths (>800px) would blow out the variant artboard.
+          const isRootNode = node.id && (node.id === "runtime-root" || node.id.endsWith("-root"));
+          const skipLargeRuntimeWidth = runtimeBacked && (isRootNode || (node.width && Number(node.width) > 800));
+          const skipLargeRuntimeHeight = runtimeBacked && (isRootNode || (node.height && Number(node.height) > 600));
+          if (width && !skipLargeRuntimeWidth) element.style.width = width;
+          if (height && !skipLargeRuntimeHeight) element.style.height = height;
+          if (skipLargeRuntimeWidth) { element.style.width = "100%"; element.style.maxWidth = "100%"; }
+          if (skipLargeRuntimeHeight) element.style.height = "auto";
           if (cssSize(node.minWidth)) element.style.minWidth = cssSize(node.minWidth);
           if (cssSize(node.minHeight)) element.style.minHeight = cssSize(node.minHeight);
           if (cssSize(node.maxWidth)) element.style.maxWidth = cssSize(node.maxWidth);
@@ -108,6 +269,7 @@ export function getRendererScript(_nonce: string): string {
 
           const css = node.styleHints && node.styleHints.css ? node.styleHints.css : {};
           Object.entries(css).forEach(([key, value]) => {
+            if (node.clipContent && ["overflow", "overflowX", "overflowY"].includes(key)) return;
             if (hasExplicitFill && ["background", "backgroundColor", "background-color"].includes(key)) return;
             if (hasExplicitStroke && ["border", "borderColor", "border-color"].includes(key)) return;
             if (hasExplicitTextColor && key === "color") return;
@@ -130,11 +292,11 @@ export function getRendererScript(_nonce: string): string {
           if (node.alignItems) element.style.alignItems = node.alignItems;
           if (node.justifyContent) element.style.justifyContent = node.justifyContent;
 
-          if (node.x && Number(node.x) !== 0) {
+          if (!runtimeBacked && node.x && Number(node.x) !== 0) {
             element.style.position = "relative";
             element.style.left = Number(node.x) + "px";
           }
-          if (node.y && Number(node.y) !== 0) {
+          if (!runtimeBacked && node.y && Number(node.y) !== 0) {
             element.style.position = "relative";
             element.style.top = Number(node.y) + "px";
           }
@@ -202,6 +364,7 @@ export function getRendererScript(_nonce: string): string {
 
         function renderPlaceholderLabel(node) {
           if (!showPlaceholders) return null;
+          if (isRuntimeBackedNode(node)) return null;
           if (node.type === "text") return null;
           if (node.children && node.children.length > 0) return null;
           if (!node.isPlaceholder && node.renderKind !== "icon" && node.renderKind !== "chart") return null;
@@ -222,8 +385,12 @@ export function getRendererScript(_nonce: string): string {
         function renderCanvasNode(node) {
           let element;
           if (node.type === "text") {
-            element = document.createElement("div");
-            element.className = "node text-node";
+            if (isRuntimeBackedNode(node)) {
+              element = createRuntimeElement(node) || document.createElement("span");
+            } else {
+              element = document.createElement("div");
+            }
+            element.classList.add("node", "text-node");
             element.textContent = node.text;
             element.style.fontSize = cssSize(node.fontSize) || "16px";
             element.style.fontWeight = node.fontWeight != null ? String(node.fontWeight) : "500";
@@ -234,6 +401,10 @@ export function getRendererScript(_nonce: string): string {
             if (node.letterSpacing != null) element.style.letterSpacing = cssSize(node.letterSpacing) || String(node.letterSpacing);
             if (node.textDecoration) element.style.textDecoration = node.textDecoration;
             if (node.textTransform) element.style.textTransform = node.textTransform;
+            if (node.fontStyle) element.style.fontStyle = node.fontStyle;
+            if (node.whiteSpace) element.style.whiteSpace = node.whiteSpace;
+            if (node.textOverflow) element.style.textOverflow = node.textOverflow;
+            if (node.wordBreak) element.style.wordBreak = node.wordBreak;
 
             // Apply styleHints.css fallbacks for typography properties
             var textCss = node.styleHints && node.styleHints.css ? node.styleHints.css : {};
@@ -243,9 +414,13 @@ export function getRendererScript(_nonce: string): string {
             if (!node.textAlign && textCss.textAlign) element.style.textAlign = textCss.textAlign;
             if (!node.textDecoration && textCss.textDecoration) element.style.textDecoration = textCss.textDecoration;
             if (!node.textTransform && textCss.textTransform) element.style.textTransform = textCss.textTransform;
+            if (!node.fontStyle && textCss.fontStyle) element.style.fontStyle = textCss.fontStyle;
+            if (!node.whiteSpace && textCss.whiteSpace) element.style.whiteSpace = textCss.whiteSpace;
+            if (!node.textOverflow && textCss.textOverflow) element.style.textOverflow = textCss.textOverflow;
+            if (!node.wordBreak && textCss.wordBreak) element.style.wordBreak = textCss.wordBreak;
           } else {
-            element = document.createElement("div");
-            element.className = "node " + node.type + "-node";
+            element = createRuntimeElement(node) || document.createElement("div");
+            element.classList.add("node", node.type + "-node");
           }
 
           if (node.type === "frame") {
@@ -280,7 +455,7 @@ export function getRendererScript(_nonce: string): string {
               if (css.alignItems) element.style.alignItems = css.alignItems;
             }
             const renderKindClasses = ["card","button","input","menu","menu-item","chart","icon","component"];
-            if (renderKindClasses.includes(node.renderKind || "")) element.classList.add("render-" + node.renderKind);
+            if (!isRuntimeBackedNode(node) && renderKindClasses.includes(node.renderKind || "")) element.classList.add("render-" + node.renderKind);
 
             // Icon nodes with resolved SVG content — render inline SVG
             if (node.renderKind === "icon" && node.svgContent) {
@@ -304,25 +479,33 @@ export function getRendererScript(_nonce: string): string {
               element.appendChild(iconWrapper);
             } else {
               const chipKinds = ["chart","icon","component"];
-              const shouldShowChip = chipKinds.includes(node.renderKind || "") && (!node.children || node.children.length === 0);
+              const shouldShowChip =
+                !isRuntimeBackedNode(node) &&
+                chipKinds.includes(node.renderKind || "") &&
+                (!node.children || node.children.length === 0);
               if (shouldShowChip) {
                 const chip = renderPlaceholderLabel(node);
                 if (chip) element.appendChild(chip);
               }
             }
-            node.children.forEach((child) => element.appendChild(renderCanvasNode(child)));
+            var tag = runtimeTagName(node);
+            var voidRuntime = isRuntimeBackedNode(node) && isVoidRuntimeTag(tag);
+            if (!voidRuntime) {
+              node.children.forEach((child) => element.appendChild(renderCanvasNode(child)));
+            }
           }
 
           applyGenericStyles(element, node);
+          applyRuntimeSemanticStyles(element, node);
           element.dataset.nodeId = node.id;
           if (node.id === selectedNodeId) element.classList.add("node-selected");
 
           // Trust indicators on canvas nodes (when Warnings toggle is active)
           if (showWarnings) {
-            if (node.confidence === "inferred") {
+            if (!isRuntimeBackedNode(node) && node.confidence === "inferred") {
               element.classList.add("node-inferred");
             }
-            if (node.isPlaceholder || (node.renderKind === "component" && (!node.children || node.children.length === 0))) {
+            if (!isRuntimeBackedNode(node) && (node.isPlaceholder || (node.renderKind === "component" && (!node.children || node.children.length === 0)))) {
               element.classList.add("node-placeholder-content");
             }
           }

@@ -25,7 +25,7 @@ export function getCanvasScript(
         const canvasDoc = ${canvasDocJson};
         const pages = ${pagesJson};
 
-        let selectedVariantIndex = null;
+        let selectedVariantIndex = canvasDoc.variants.length > 0 ? 0 : null;
         let selectedNodeId = null;
         let zoomPercent = 100;
         let panX = 0;
@@ -45,9 +45,186 @@ export function getCanvasScript(
         let showPlaceholders = true;
         let showRawLabels = false;
         const dirtyVariants = new Set();
+        let currentPreviewScenarioName = canvasDoc.variants.length > 0 ? canvasDoc.variants[0].scenarioName : null;
+        let previewBridgeReady = false;
+        let pendingCaptureRequestId = null;
+        let pendingCaptureTimeout = null;
         var writebackState = null; // WritebackReviewState from host
         var activityLog = []; // WritebackActivityEntry[]
         var syncInProgress = false;
+
+        // ---- Undo/Redo history ----
+        // Entries have either per-variant schema (scenarioName is a real name)
+        // or full variants-array snapshots (scenarioName === "__variant-action__").
+        var undoStack = []; // {scenarioName, label, beforeSchema, afterSchema, selectionNodeId, beforeVariantIndex?, afterVariantIndex?}[]
+        var redoStack = [];
+        var HISTORY_MAX = 100;
+
+        // Pending variant action — set before postMessage, consumed in update-document handler
+        var pendingVariantAction = null; // { label: string, beforeVariants: array, beforeVariantIndex: number|null }
+
+        function cloneSchema(schema) {
+          return JSON.parse(JSON.stringify(schema));
+        }
+
+        function cloneVariants(variants) {
+          return JSON.parse(JSON.stringify(variants));
+        }
+
+        function pushUndoEntry(label, beforeSchema, afterSchema, scenarioName) {
+          undoStack.push({
+            scenarioName: scenarioName,
+            label: label,
+            beforeSchema: beforeSchema,
+            afterSchema: afterSchema,
+            selectionNodeId: selectedNodeId
+          });
+          if (undoStack.length > HISTORY_MAX) undoStack.shift();
+          redoStack.length = 0; // new edit clears redo
+          updateUndoRedoButtons();
+        }
+
+        function pushVariantUndoEntry(label, beforeVariants, afterVariants, beforeVariantIndex, afterVariantIndex) {
+          undoStack.push({
+            scenarioName: "__variant-action__",
+            label: label,
+            beforeSchema: beforeVariants,
+            afterSchema: afterVariants,
+            selectionNodeId: null,
+            beforeVariantIndex: beforeVariantIndex,
+            afterVariantIndex: afterVariantIndex
+          });
+          if (undoStack.length > HISTORY_MAX) undoStack.shift();
+          redoStack.length = 0;
+          updateUndoRedoButtons();
+        }
+
+        function canUndo() {
+          if (undoStack.length === 0) return false;
+          var top = undoStack[undoStack.length - 1];
+          if (top.scenarioName === "__variant-action__") return true;
+          var variant = getSelectedVariant();
+          if (!variant) return false;
+          return top.scenarioName === variant.scenarioName;
+        }
+
+        function canRedo() {
+          if (redoStack.length === 0) return false;
+          var top = redoStack[redoStack.length - 1];
+          if (top.scenarioName === "__variant-action__") return true;
+          var variant = getSelectedVariant();
+          if (!variant) return false;
+          return top.scenarioName === variant.scenarioName;
+        }
+
+        function undoCanvasAction() {
+          if (!canUndo()) return;
+          var entry = undoStack.pop();
+
+          // Variant-level undo: restore entire variants array
+          if (entry.scenarioName === "__variant-action__") {
+            var redoVariants = cloneVariants(canvasDoc.variants);
+            var redoVariantIndex = selectedVariantIndex;
+            redoStack.push({
+              scenarioName: "__variant-action__",
+              label: entry.label,
+              beforeSchema: entry.beforeSchema,
+              afterSchema: redoVariants,
+              selectionNodeId: null,
+              beforeVariantIndex: entry.beforeVariantIndex,
+              afterVariantIndex: redoVariantIndex
+            });
+            canvasDoc.variants = cloneVariants(entry.beforeSchema);
+            selectedVariantIndex = entry.beforeVariantIndex;
+            selectedNodeId = null;
+            dirtyVariants.clear();
+            renderAll();
+            updateUndoRedoButtons();
+            return;
+          }
+
+          var variant = getSelectedVariant();
+          if (!variant || variant.scenarioName !== entry.scenarioName) {
+            undoStack.push(entry); // put it back
+            return;
+          }
+          redoStack.push({
+            scenarioName: entry.scenarioName,
+            label: entry.label,
+            beforeSchema: entry.beforeSchema,
+            afterSchema: cloneSchema(variant.schema),
+            selectionNodeId: selectedNodeId
+          });
+          variant.schema = cloneSchema(entry.beforeSchema);
+          selectedNodeId = entry.selectionNodeId;
+          markSelectedVariantDirty();
+          renderAll();
+        }
+
+        function redoCanvasAction() {
+          if (!canRedo()) return;
+          var entry = redoStack.pop();
+
+          // Variant-level redo: restore entire variants array
+          if (entry.scenarioName === "__variant-action__") {
+            var undoVariants = cloneVariants(canvasDoc.variants);
+            var undoVariantIndex = selectedVariantIndex;
+            undoStack.push({
+              scenarioName: "__variant-action__",
+              label: entry.label,
+              beforeSchema: undoVariants,
+              afterSchema: entry.afterSchema,
+              selectionNodeId: null,
+              beforeVariantIndex: undoVariantIndex,
+              afterVariantIndex: entry.afterVariantIndex
+            });
+            canvasDoc.variants = cloneVariants(entry.afterSchema);
+            selectedVariantIndex = entry.afterVariantIndex;
+            selectedNodeId = null;
+            dirtyVariants.clear();
+            renderAll();
+            updateUndoRedoButtons();
+            return;
+          }
+
+          var variant = getSelectedVariant();
+          if (!variant || variant.scenarioName !== entry.scenarioName) {
+            redoStack.push(entry);
+            return;
+          }
+          undoStack.push({
+            scenarioName: entry.scenarioName,
+            label: entry.label,
+            beforeSchema: cloneSchema(variant.schema),
+            afterSchema: entry.afterSchema,
+            selectionNodeId: selectedNodeId
+          });
+          variant.schema = cloneSchema(entry.afterSchema);
+          selectedNodeId = entry.selectionNodeId;
+          markSelectedVariantDirty();
+          renderAll();
+        }
+
+        function updateUndoRedoButtons() {
+          var undoBtn = document.getElementById("undo-btn");
+          var redoBtn = document.getElementById("redo-btn");
+          if (undoBtn) {
+            if (canUndo()) { undoBtn.removeAttribute("disabled"); } else { undoBtn.setAttribute("disabled", "disabled"); }
+          }
+          if (redoBtn) {
+            if (canRedo()) { redoBtn.removeAttribute("disabled"); } else { redoBtn.setAttribute("disabled", "disabled"); }
+          }
+        }
+
+        // Helper: snapshot variants before posting a variant-level mutation to the host
+        function postVariantAction(label, message) {
+          pendingVariantAction = {
+            label: label,
+            beforeVariants: cloneVariants(canvasDoc.variants),
+            beforeVariantIndex: selectedVariantIndex
+          };
+          vscode.postMessage(message);
+        }
 
         // View mode: "matrix" | "strip" | "detail"
         function getDefaultViewMode() {
@@ -68,6 +245,180 @@ export function getCanvasScript(
 
         function getSelectedVariant() {
           return selectedVariantIndex === null ? null : canvasDoc.variants[selectedVariantIndex];
+        }
+
+        function ensureVariantSelection() {
+          if (canvasDoc.variants.length === 0) {
+            selectedVariantIndex = null;
+            return;
+          }
+          if (selectedVariantIndex === null || selectedVariantIndex < 0 || selectedVariantIndex >= canvasDoc.variants.length) {
+            selectedVariantIndex = 0;
+          }
+        }
+
+        function getCaptureTargetVariant() {
+          ensureVariantSelection();
+          if (selectedVariantIndex !== null && canvasDoc.variants[selectedVariantIndex]) return canvasDoc.variants[selectedVariantIndex];
+          if (viewMode === "detail" && canvasDoc.variants[detailIndex]) return canvasDoc.variants[detailIndex];
+          return canvasDoc.variants[0] || null;
+        }
+
+        function syncPreviewScenarioFromSelection(force) {
+          const variant = getCaptureTargetVariant();
+          const nextScenarioName = variant ? variant.scenarioName : null;
+          if (!nextScenarioName) return;
+          if (!force && currentPreviewScenarioName === nextScenarioName) return;
+          currentPreviewScenarioName = nextScenarioName;
+          vscode.postMessage({ type: "preview-scenario-changed", scenarioName: nextScenarioName });
+        }
+
+        function variantNeedsRuntimeCapture(variant) {
+          if (!variant) return false;
+          return variant.schemaSource !== "runtime";
+        }
+
+        function updateVariantRuntimeStatus(scenarioName, runtimeState, extras) {
+          if (!scenarioName) return;
+          for (var i = 0; i < canvasDoc.variants.length; i++) {
+            var variant = canvasDoc.variants[i];
+            if (variant.scenarioName !== scenarioName) continue;
+            variant.runtimeState = runtimeState;
+            if (extras && Object.prototype.hasOwnProperty.call(extras, "message")) {
+              variant.captureError = extras.message || undefined;
+            }
+            if (extras && Object.prototype.hasOwnProperty.call(extras, "path")) {
+              variant.runtimeArtifactPath = extras.path || undefined;
+            }
+            if (runtimeState === "capture-saved") {
+              variant.lastCaptureAt = new Date().toISOString();
+              variant.captureError = undefined;
+            }
+            break;
+          }
+        }
+
+        const autoCaptureRequested = new Set();
+
+        function requestRuntimeCapture(reason) {
+          const variant = getCaptureTargetVariant();
+          const isManual = reason && reason.startsWith("manual");
+          if (!variant || !previewFrame || !previewFrame.contentWindow) return false;
+          // For auto-capture, require bridge-ready handshake; for manual clicks, try anyway
+          if (!isManual && !previewBridgeReady) return false;
+          if (pendingCaptureTimeout) {
+            clearTimeout(pendingCaptureTimeout);
+            pendingCaptureTimeout = null;
+          }
+          pendingCaptureRequestId = "capture-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+          updateVariantRuntimeStatus(variant.scenarioName, "capture-requested");
+          vscode.postMessage({
+            type: "runtime-pipeline-event",
+            scenarioName: variant.scenarioName,
+            runtimeState: "capture-requested",
+            requestId: pendingCaptureRequestId,
+          });
+          try {
+            previewFrame.contentWindow.postMessage({
+              type: "scenario-capture-request",
+              reason: reason || "canvas-runtime-sync",
+              requestId: pendingCaptureRequestId
+            }, "*");
+            pendingCaptureTimeout = setTimeout(function() {
+              var activeVariant = getCaptureTargetVariant();
+              vscode.postMessage({
+                type: "runtime-pipeline-event",
+                scenarioName: activeVariant ? activeVariant.scenarioName : null,
+                runtimeState: "failed",
+                failure: "capture-timeout",
+                requestId: pendingCaptureRequestId,
+                message: "Runtime capture timed out waiting for the preview bridge response."
+              });
+              pendingCaptureRequestId = null;
+              pendingCaptureTimeout = null;
+            }, 4000);
+            return true;
+          } catch (err) {
+            vscode.postMessage({
+              type: "runtime-pipeline-event",
+              scenarioName: variant.scenarioName,
+              runtimeState: "failed",
+              failure: "bridge-error",
+              requestId: pendingCaptureRequestId,
+              message: "Failed to post a runtime capture request to the preview iframe."
+            });
+            pendingCaptureRequestId = null;
+            return false;
+          }
+        }
+
+        let autoCaptureQueueRunning = false;
+        let autoCaptureQueueIndex = 0;
+
+        function scheduleAutoRuntimeCapture(reason) {
+          const variant = getCaptureTargetVariant();
+          if (!variant || !variantNeedsRuntimeCapture(variant)) return;
+          const key = variant.scenarioName + "::" + (variant.schemaSource || "unknown");
+          if (autoCaptureRequested.has(key)) return;
+          setTimeout(function() {
+            if (requestRuntimeCapture(reason || "auto-runtime-capture")) {
+              autoCaptureRequested.add(key);
+            }
+          }, 300);
+        }
+
+        /** Auto-capture pipeline: cycles through all variants that need runtime capture.
+         *  The iframe is always rendered (never display:none) so captures work
+         *  without switching tabs. */
+        function startAutoCaptureQueue() {
+          if (autoCaptureQueueRunning) return;
+          autoCaptureQueueRunning = true;
+          autoCaptureQueueIndex = 0;
+          advanceAutoCaptureQueue();
+        }
+
+        function stopAutoCaptureQueue() {
+          autoCaptureQueueRunning = false;
+        }
+
+        var autoCaptureAdvanceTimer = null;
+
+        function advanceAutoCaptureQueue() {
+          if (!autoCaptureQueueRunning) return;
+          if (autoCaptureAdvanceTimer) { clearTimeout(autoCaptureAdvanceTimer); autoCaptureAdvanceTimer = null; }
+          // Find next variant that needs capture
+          while (autoCaptureQueueIndex < canvasDoc.variants.length) {
+            const variant = canvasDoc.variants[autoCaptureQueueIndex];
+            if (variant && variantNeedsRuntimeCapture(variant)) {
+              const key = variant.scenarioName + "::auto-queue";
+              if (!autoCaptureRequested.has(key)) {
+                // Switch to this variant and wait for preview to load
+                selectedVariantIndex = autoCaptureQueueIndex;
+                selectedNodeId = null;
+                syncPreviewScenarioFromSelection(true);
+                // After the preview loads, trigger capture
+                setTimeout(function() {
+                  scheduleAutoRuntimeCapture("auto-queue-variant-" + variant.scenarioName);
+                }, 3000);
+                // Safety timeout: if capture-saved doesn't come within 8s, skip this variant
+                autoCaptureAdvanceTimer = setTimeout(function() {
+                  autoCaptureRequested.add(key);
+                  autoCaptureQueueIndex++;
+                  advanceAutoCaptureQueue();
+                }, 8000);
+                return; // Will continue when capture-saved comes back (or timeout)
+              }
+            }
+            autoCaptureQueueIndex++;
+          }
+          // All done
+          stopAutoCaptureQueue();
+          // Restore selection to first variant
+          if (canvasDoc.variants.length > 0) {
+            selectedVariantIndex = 0;
+            selectedNodeId = null;
+            renderAll();
+          }
         }
 
         function markSelectedVariantDirty() {
@@ -334,7 +685,7 @@ export function getCanvasScript(
 
           const roleIcon = document.createElement("span");
           roleIcon.className = "role-icon";
-          roleIcon.textContent = ROLE_ICONS[designNode.role] || "";
+          roleIcon.innerHTML = ROLE_ICONS[designNode.role] || "";
           row.appendChild(roleIcon);
 
           const labelSpan = document.createElement("span");
@@ -466,6 +817,7 @@ export function getCanvasScript(
 
         /* ---- Canvas rendering (dispatches to current view) ---- */
         function renderCanvas() {
+          ensureVariantSelection();
           const root = document.getElementById("canvas-root");
           root.innerHTML = "";
           root.style.display = "";
@@ -491,6 +843,42 @@ export function getCanvasScript(
             root.appendChild(banner);
           }
 
+          if (
+            showWarnings &&
+            selectedVariantIndex !== null &&
+            canvasDoc.variants[selectedVariantIndex] &&
+            canvasDoc.variants[selectedVariantIndex].fidelityWarnings &&
+            canvasDoc.variants[selectedVariantIndex].fidelityWarnings.length > 0
+          ) {
+            const fidelityBanner = document.createElement("div");
+            fidelityBanner.className = "canvas-warning-banner";
+            fidelityBanner.innerHTML = "<strong>Fidelity limits for this variant.</strong><ul>" +
+              canvasDoc.variants[selectedVariantIndex].fidelityWarnings
+                .slice(0, 5)
+                .map(function(warning) {
+                  return "<li>" + warning.replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</li>";
+                })
+                .join("") +
+              "</ul>";
+            root.appendChild(fidelityBanner);
+          }
+
+          if (
+            selectedVariantIndex !== null &&
+            canvasDoc.variants[selectedVariantIndex] &&
+            canvasDoc.variants[selectedVariantIndex].schemaSource !== "runtime" &&
+            canvasDoc.variants[selectedVariantIndex].schemaSource !== "extracted"
+          ) {
+            const sourceBanner = document.createElement("div");
+            sourceBanner.className = "canvas-warning-banner source-warning-banner";
+            const selectedVariant = canvasDoc.variants[selectedVariantIndex];
+            const source = selectedVariant.schemaSource || "source-fallback";
+            sourceBanner.innerHTML =
+              "<strong>This variant is not using runtime capture.</strong>" +
+              "<div>Current source: <code>" + source + "</code>. The canvas is still showing an approximation, not the actual rendered UI.</div>";
+            root.appendChild(sourceBanner);
+          }
+
           if (canvasDoc.variants.length === 0) {
             renderEmptyState(root);
             return;
@@ -503,9 +891,17 @@ export function getCanvasScript(
 
         function renderEmptyState(root) {
           root.innerHTML = '<div class="empty-state">' +
-            '<div class="empty-state-title">No variants could be generated for ' + canvasDoc.componentId + '.</div>' +
-            '<div class="empty-state-sub">Check the sidecar file for missing props or conditions.</div>' +
+            '<div class="empty-state-icon">' + canvasIcon("add", 24) + '</div>' +
+            '<div class="empty-state-title">No variants for ' + canvasDoc.componentId + '</div>' +
+            '<div class="empty-state-sub">Add a scenario to your sidecar file to see variants here.</div>' +
+            '<button class="empty-state-btn" id="empty-create-scenario">' + canvasIcon("add", 14) + ' Create Scenario</button>' +
             '</div>';
+          var createBtn = root.querySelector("#empty-create-scenario");
+          if (createBtn) {
+            createBtn.addEventListener("click", function() {
+              vscode.postMessage({ type: "create-scenario", componentId: canvasDoc.componentId });
+            });
+          }
         }
 
         /* ---- Matrix View ---- */
@@ -622,7 +1018,7 @@ export function getCanvasScript(
             addTile.className = "add-variant-tile";
             addTile.innerHTML = '<span class="plus-icon">' + canvasIcon("add", 16) + '</span><span class="add-label">Add Variant</span>';
             addTile.addEventListener("click", function() {
-              vscode.postMessage({ type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
+              postVariantAction("Add variant", { type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
             });
             row.appendChild(addTile);
             section.appendChild(row);
@@ -639,7 +1035,7 @@ export function getCanvasScript(
             addTile.className = "add-variant-tile";
             addTile.innerHTML = '<span class="plus-icon">' + canvasIcon("add", 16) + '</span><span class="add-label">Add Variant</span>';
             addTile.addEventListener("click", function() {
-              vscode.postMessage({ type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
+              postVariantAction("Add variant", { type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
             });
             addRow.appendChild(addTile);
             addSection.appendChild(addRow);
@@ -701,7 +1097,7 @@ export function getCanvasScript(
           addBtn.className = "add-variant-tile";
           addBtn.innerHTML = '<span class="plus-icon">' + canvasIcon("add", 16) + '</span><span class="add-label">Add Variant</span>';
           addBtn.addEventListener("click", function() {
-            vscode.postMessage({ type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
+            postVariantAction("Add variant", { type: "add-variant", source: selectedVariantIndex !== null ? canvasDoc.variants[selectedVariantIndex].scenarioName : null });
           });
           addTile.appendChild(addBtn);
           strip.appendChild(addTile);
@@ -757,6 +1153,45 @@ export function getCanvasScript(
           root.appendChild(container);
         }
 
+        // Collapsed property-panel sections (persisted across re-renders)
+        var collapsedPropSections = new Set();
+
+        function startInlineRename(variant, idx) {
+          var cell = document.getElementById("variant-cell-" + idx);
+          if (!cell) return;
+          var nameEl = cell.querySelector(".variant-label-name");
+          if (!nameEl) return;
+          var currentLabel = variant.variantLabel || variant.scenarioName;
+          var input = document.createElement("input");
+          input.type = "text";
+          input.className = "inline-rename-input";
+          input.value = currentLabel;
+          nameEl.textContent = "";
+          nameEl.appendChild(input);
+          input.focus();
+          input.select();
+
+          function commit() {
+            var newLabel = input.value.trim();
+            if (newLabel && newLabel !== currentLabel) {
+              postVariantAction("Rename variant", { type: "rename-variant", scenarioName: variant.scenarioName, newLabel: newLabel });
+            }
+            // Restore text (the full re-render from the host message will update it properly)
+            nameEl.textContent = newLabel || currentLabel;
+          }
+          function cancel() {
+            nameEl.textContent = currentLabel;
+          }
+          input.addEventListener("keydown", function(e) {
+            if (e.key === "Enter") { e.preventDefault(); commit(); }
+            if (e.key === "Escape") { e.preventDefault(); cancel(); }
+            e.stopPropagation();
+          });
+          input.addEventListener("blur", function() { commit(); });
+          input.addEventListener("click", function(e) { e.stopPropagation(); });
+          input.addEventListener("mousedown", function(e) { e.stopPropagation(); });
+        }
+
         function showStateMenu(scenarioName, anchor) {
           var existing = document.getElementById("state-menu-popup");
           if (existing) existing.remove();
@@ -776,7 +1211,7 @@ export function getCanvasScript(
             item.addEventListener("mouseenter", function() { item.style.background = "var(--accent-soft)"; });
             item.addEventListener("mouseleave", function() { item.style.background = "transparent"; });
             item.addEventListener("click", function() {
-              vscode.postMessage({ type: "add-interaction-variant", scenarioName: scenarioName, state: state });
+              postVariantAction("Add " + state + " state", { type: "add-interaction-variant", scenarioName: scenarioName, state: state });
               menu.remove();
             });
             menu.appendChild(item);
@@ -800,17 +1235,13 @@ export function getCanvasScript(
           menu.style.top = y + "px";
 
           var actions = [
-            { label: "Duplicate", handler: function() { vscode.postMessage({ type: "duplicate-variant", scenarioName: variant.scenarioName }); } },
+            { label: "Duplicate", handler: function() { postVariantAction("Duplicate variant", { type: "duplicate-variant", scenarioName: variant.scenarioName }); } },
             { label: "Rename", handler: function() {
-              var currentLabel = variant.variantLabel || variant.scenarioName;
-              var newLabel = prompt("Edit display label (scenario ID unchanged):", currentLabel);
-              if (newLabel && newLabel !== currentLabel) {
-                vscode.postMessage({ type: "rename-variant", scenarioName: variant.scenarioName, newLabel: newLabel });
-              }
+              startInlineRename(variant, idx);
             }},
             { label: "Delete", handler: function() {
               if (confirm("Delete variant '" + (variant.variantLabel || variant.scenarioName) + "'?")) {
-                vscode.postMessage({ type: "delete-variant", scenarioName: variant.scenarioName });
+                postVariantAction("Delete variant", { type: "delete-variant", scenarioName: variant.scenarioName });
               }
             }, danger: true },
             { label: "Add State", handler: function() {
@@ -865,14 +1296,23 @@ export function getCanvasScript(
           artboardStage.className = "variant-artboard-stage";
           var artboardWidth = variant.schema.width || 480;
           artboard.style.width = (typeof artboardWidth === "number" ? artboardWidth + "px" : artboardWidth);
-          if (viewMode !== "detail" && typeof artboardWidth === "number" && artboardWidth > 320) {
-            artboard.style.zoom = String(320 / artboardWidth);
+          // In matrix/strip view, scale down large artboards to fit
+          if (viewMode !== "detail" && typeof artboardWidth === "number" && artboardWidth > 360) {
+            artboard.style.zoom = String(360 / artboardWidth);
           }
           var artboardBody = document.createElement("div");
           artboardBody.className = "variant-artboard-body";
           var rendered = renderCanvasNode(variant.schema.root);
           rendered.style.pointerEvents = "auto";
           artboardBody.appendChild(rendered);
+          if (variant.schemaSource !== "runtime" && variant.schemaSource !== "extracted") {
+            var fidelityState = document.createElement("div");
+            fidelityState.className = "variant-fidelity-state variant-fidelity-" + (variant.schemaSource || "source-fallback");
+            fidelityState.textContent = variant.schemaSource === "hybrid"
+              ? "Hybrid approximation"
+              : "Source fallback";
+            artboardBody.appendChild(fidelityState);
+          }
           artboard.appendChild(artboardBody);
           artboardStage.appendChild(artboard);
           cell.appendChild(artboardStage);
@@ -910,6 +1350,13 @@ export function getCanvasScript(
             label.appendChild(srcBadge);
           }
 
+          if (variant.schemaSource) {
+            var renderSrcBadge = document.createElement("span");
+            renderSrcBadge.className = "variant-badge variant-badge-render-source variant-badge-render-source-" + variant.schemaSource;
+            renderSrcBadge.textContent = variant.schemaSource;
+            label.appendChild(renderSrcBadge);
+          }
+
           // Confidence badge
           var conf = variant.confidence || "unknown";
           var badgeSpan = document.createElement("span");
@@ -935,11 +1382,7 @@ export function getCanvasScript(
           renameBtn.innerHTML = canvasIcon("edit-data", 12) + '<span>Label</span>';
           renameBtn.addEventListener("click", function(e) {
             e.stopPropagation();
-            var currentLabel = variant.variantLabel || variant.scenarioName;
-            var newLabel = prompt("Edit display label (scenario ID unchanged):", currentLabel);
-            if (newLabel && newLabel !== currentLabel) {
-              vscode.postMessage({ type: "rename-variant", scenarioName: variant.scenarioName, newLabel: newLabel });
-            }
+            startInlineRename(variant, idx);
           });
           actions.appendChild(renameBtn);
 
@@ -948,7 +1391,7 @@ export function getCanvasScript(
           dupBtn.innerHTML = canvasIcon("save-as", 12) + '<span>Duplicate</span>';
           dupBtn.addEventListener("click", function(e) {
             e.stopPropagation();
-            vscode.postMessage({ type: "duplicate-variant", scenarioName: variant.scenarioName });
+            postVariantAction("Duplicate variant", { type: "duplicate-variant", scenarioName: variant.scenarioName });
           });
           actions.appendChild(dupBtn);
 
@@ -968,7 +1411,7 @@ export function getCanvasScript(
           delBtn.addEventListener("click", function(e) {
             e.stopPropagation();
             if (confirm("Delete variant '" + (variant.variantLabel || variant.scenarioName) + "'?")) {
-              vscode.postMessage({ type: "delete-variant", scenarioName: variant.scenarioName });
+              postVariantAction("Delete variant", { type: "delete-variant", scenarioName: variant.scenarioName });
             }
           });
           actions.appendChild(delBtn);
@@ -1153,6 +1596,12 @@ export function getCanvasScript(
           if (variant.confidence) {
             html += '<div class="prop-row"><span class="prop-inline-label">Confidence</span><div class="prop-field"><span class="prop-field-label">\\u2713</span><input class="prop-field-input" value="' + esc(variant.confidence) + '" readonly tabindex="-1" /></div></div>';
           }
+          if (variant.schemaSource) {
+            html += '<div class="prop-row"><span class="prop-inline-label">Source</span><div class="prop-field"><span class="prop-field-label">Src</span><input class="prop-field-input" value="' + esc(variant.schemaSource) + '" readonly tabindex="-1" /></div></div>';
+          }
+          if (variant.fidelityScore != null) {
+            html += '<div class="prop-row"><span class="prop-inline-label">Fidelity</span><div class="prop-field"><span class="prop-field-label">%</span><input class="prop-field-input" value="' + esc(String(variant.fidelityScore)) + '" readonly tabindex="-1" /></div></div>';
+          }
           html += '</div>';
 
           // Variant properties as compact Figma-style rows
@@ -1177,12 +1626,14 @@ export function getCanvasScript(
 
         /* ---- Master render ---- */
         function renderAll() {
+          ensureVariantSelection();
           renderPages();
           renderLayers();
           renderViewModeButtons();
           renderCanvas();
           renderProperties();
           updateToolbarContext();
+          syncPreviewScenarioFromSelection(false);
 
           // Scroll selected layer tree node into view
           if (selectedNodeId) {
@@ -1194,42 +1645,31 @@ export function getCanvasScript(
           if (propsEl) propsEl.scrollTop = 0;
         }
 
-        // ---- Main tab switching (Canvas / Preview) ----
-        let mainTab = "canvas";
-        const mainTabsEl = document.getElementById("main-tabs");
+        // ---- Preview overlay toggle (unified canvas) ----
+        let previewOverlayVisible = false;
         const canvasArea = document.getElementById("canvas-area");
         const previewArea = document.getElementById("preview-area");
         const canvasControls = document.getElementById("canvas-controls");
         const previewControls = document.getElementById("preview-controls");
         const previewFrame = document.getElementById("preview-frame");
 
-        function switchMainTab(tab) {
-          mainTab = tab;
-          mainTabsEl.querySelectorAll(".seg-tab").forEach(function(btn) {
-            btn.classList.toggle("active", btn.getAttribute("data-tab") === tab);
+        function togglePreviewOverlay() {
+          previewOverlayVisible = !previewOverlayVisible;
+          if (previewArea) previewArea.classList.toggle("overlay-visible", previewOverlayVisible);
+          document.querySelectorAll('[data-toggle="preview-overlay"]').forEach(function(btn) {
+            btn.classList.toggle("active", previewOverlayVisible);
           });
-          if (tab === "canvas") {
-            canvasArea.classList.remove("hidden");
-            previewArea.classList.remove("visible");
-            canvasControls.style.display = "";
-            previewControls.style.display = "none";
-          } else {
-            canvasArea.classList.add("hidden");
-            previewArea.classList.add("visible");
-            canvasControls.style.display = "none";
-            previewControls.style.display = "";
-            // Load preview if not yet loaded
-            if (previewFrame && !previewFrame.src) {
-              previewFrame.src = ${previewUrlJson};
-            }
+          if (previewOverlayVisible) {
+            syncPreviewScenarioFromSelection(false);
+            scheduleAutoRuntimeCapture("preview-overlay-open");
           }
         }
 
-        mainTabsEl.addEventListener("click", function(e) {
-          var btn = e.target.closest(".seg-tab");
-          if (!btn) return;
-          var tab = btn.getAttribute("data-tab");
-          if (tab) switchMainTab(tab);
+        document.querySelectorAll('[data-toggle="preview-overlay"]').forEach(function(btn) {
+          btn.addEventListener("click", function() { togglePreviewOverlay(); });
+        });
+        document.getElementById("preview-close")?.addEventListener("click", function() {
+          if (previewOverlayVisible) togglePreviewOverlay();
         });
 
         // Preview controls
@@ -1237,12 +1677,11 @@ export function getCanvasScript(
           if (previewFrame) previewFrame.src = previewFrame.src;
         });
         document.getElementById("open-preview-tab")?.addEventListener("click", function() {
-          switchMainTab("preview");
+          if (!previewOverlayVisible) togglePreviewOverlay();
         });
         document.getElementById("preview-capture-inline")?.addEventListener("click", function() {
-          switchMainTab("preview");
           try {
-            previewFrame?.contentWindow?.postMessage({ type: "scenario-capture-request" }, "*");
+            requestRuntimeCapture("manual-inline-capture");
           } catch (err) {
             vscode.postMessage({ type: "capture-error", message: "Cannot reach preview iframe." });
           }
@@ -1252,10 +1691,24 @@ export function getCanvasScript(
         });
         document.getElementById("preview-capture")?.addEventListener("click", function() {
           try {
-            previewFrame?.contentWindow?.postMessage({ type: "scenario-capture-request" }, "*");
+            requestRuntimeCapture("manual-preview-capture");
           } catch (err) {
             vscode.postMessage({ type: "capture-error", message: "Cannot reach preview iframe." });
           }
+        });
+        previewFrame?.addEventListener("load", function() {
+          previewBridgeReady = false;
+          var activeVariant = getCaptureTargetVariant();
+          updateVariantRuntimeStatus(activeVariant ? activeVariant.scenarioName : null, "preview-loading");
+          // Re-probe for bridge readiness after iframe settles
+          setTimeout(function() {
+            if (!previewBridgeReady && previewFrame && previewFrame.contentWindow) {
+              try {
+                previewFrame.contentWindow.postMessage({ type: "scenario-bridge-ping" }, "*");
+              } catch (e) {}
+            }
+          }, 2000);
+          scheduleAutoRuntimeCapture("preview-frame-load");
         });
         document.getElementById("open-live-preview")?.addEventListener("click", function() {
           vscode.postMessage({ type: "open-live-preview" });
@@ -1309,8 +1762,68 @@ export function getCanvasScript(
           vscode.postMessage({ type: "sync-to-code", scenarioName: variant.scenarioName, schema: variant.schema });
         });
         window.addEventListener("message", function(event) {
+          if (event.data && event.data.type === "scenario-bridge-ready") {
+            previewBridgeReady = true;
+            var bridgeVariant = getCaptureTargetVariant();
+            updateVariantRuntimeStatus(bridgeVariant ? bridgeVariant.scenarioName : null, "bridge-ready");
+            vscode.postMessage({
+              type: "preview-bridge-ready",
+              scenarioName: bridgeVariant ? bridgeVariant.scenarioName : null,
+              requestId: pendingCaptureRequestId
+            });
+            scheduleAutoRuntimeCapture("bridge-ready");
+            // Bridge is ready — if auto-queue is waiting, kick it
+            if (!autoCaptureQueueRunning) {
+              var anyUncaptured = canvasDoc.variants.some(function(v) { return variantNeedsRuntimeCapture(v); });
+              if (anyUncaptured) startAutoCaptureQueue();
+            }
+          }
           if (event.data && event.data.type === "scenario-capture-response" && event.data.captured) {
-            vscode.postMessage({ type: "captured-props", captured: event.data.captured });
+            if (pendingCaptureTimeout) {
+              clearTimeout(pendingCaptureTimeout);
+              pendingCaptureTimeout = null;
+            }
+            var activeVariant = getCaptureTargetVariant();
+            vscode.postMessage({
+              type: "captured-props",
+              captured: event.data.captured,
+              runtimeCapture: event.data.runtimeCapture,
+              scenarioName: activeVariant ? activeVariant.scenarioName : null,
+              requestId: event.data.requestId || pendingCaptureRequestId
+            });
+            pendingCaptureRequestId = null;
+          }
+          if (event.data && event.data.type === "update-preview-url" && event.data.url) {
+            currentPreviewScenarioName = event.data.scenarioName || currentPreviewScenarioName;
+            previewBridgeReady = false;
+            if (previewFrame) {
+              previewFrame.src = event.data.url;
+            }
+          }
+          if (event.data && event.data.type === "update-runtime-status" && event.data.scenarioName) {
+            updateVariantRuntimeStatus(event.data.scenarioName, event.data.runtimeState, event.data);
+            renderAll();
+            // Advance auto-capture queue when a variant capture completes
+            if (event.data.runtimeState === "capture-saved" && autoCaptureQueueRunning) {
+              var queueKey = event.data.scenarioName + "::auto-queue";
+              autoCaptureRequested.add(queueKey);
+              autoCaptureQueueIndex++;
+              setTimeout(function() { advanceAutoCaptureQueue(); }, 500);
+            }
+          }
+          // Handle full document reload from the extension controller
+          if (event.data && event.data.type === "update-document" && event.data.document) {
+            var newDoc = event.data.document;
+            canvasDoc.variants = newDoc.variants;
+            canvasDoc.propSchema = newDoc.propSchema;
+            canvasDoc.tokens = newDoc.tokens;
+            canvasDoc.axisConfig = newDoc.axisConfig;
+            canvasDoc.generationWarnings = newDoc.generationWarnings;
+            if (event.data.selectVariant) {
+              var idx = canvasDoc.variants.findIndex(function(v) { return v.scenarioName === event.data.selectVariant; });
+              if (idx >= 0) { selectedVariantIndex = idx; selectedNodeId = null; }
+            }
+            renderAll();
           }
         });
 `;
@@ -1320,14 +1833,27 @@ export function getCanvasScript(
 
   // ── 6. Boot ──────────────────────────────────────────────────────
   const boot = `
+        ensureVariantSelection();
         vscode.postMessage({ type: "ready" });
+        if (previewFrame) {
+          previewFrame.src = ${previewUrlJson};
+        }
         renderAll();
+        syncPreviewScenarioFromSelection(true);
+        var initialVariant = getCaptureTargetVariant();
+        updateVariantRuntimeStatus(initialVariant ? initialVariant.scenarioName : null, "preview-loading");
+        scheduleAutoRuntimeCapture("canvas-boot");
+        // Start auto-capture pipeline for all variants that lack runtime capture
+        var hasUncapturedVariants = canvasDoc.variants.some(function(v) { return variantNeedsRuntimeCapture(v); });
+        if (hasUncapturedVariants) {
+          setTimeout(function() { startAutoCaptureQueue(); }, 2000);
+        }
 `;
 
   // Concatenate all parts into one <script> block
   return `<script nonce="${nonce}">` +
-    stateAndHelpers +
     iconsScript +
+    stateAndHelpers +
     rendererScript +
     panelsScript +
     orchestrator +

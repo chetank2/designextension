@@ -21,6 +21,9 @@ const outputPath = path.join(packageDir, outputName);
 await cp(path.join(packageDir, "dist"), path.join(extensionDir, "dist"), {
   recursive: true,
 });
+await cp(path.join(packageDir, "resources"), path.join(extensionDir, "resources"), {
+  recursive: true,
+});
 await writeFile(
   path.join(extensionDir, "package.json"),
   JSON.stringify(pkg, null, 2),
@@ -48,6 +51,7 @@ await writeFile(
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="json" ContentType="application/json"/>
   <Default Extension="js" ContentType="application/javascript"/>
+  <Default Extension="svg" ContentType="image/svg+xml"/>
   <Default Extension="vsixmanifest" ContentType="text/xml"/>
   <Default Extension="xml" ContentType="text/xml"/>
 </Types>

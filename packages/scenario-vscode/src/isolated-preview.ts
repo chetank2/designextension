@@ -9,6 +9,8 @@ import {
   generateIsolatedPreviewHarness,
   PREVIEW_GENERATOR_VERSION,
 } from "./preview-harness.js";
+import { buildScenarioPreviewUrl, ensurePreviewBaseUrl } from "./preview/config.js";
+import { getPreviewUrlPlaceholder } from "./preview/resolve-url.js";
 import { getWorkspaceRoot, loadJsonFile } from "./scanner.js";
 import type { PreviewReadinessStatus } from "./types.js";
 
@@ -282,6 +284,14 @@ export async function openIsolatedPreview(
     sidecarPath,
     scenarioName,
   });
+  const previewBaseUrl = await ensurePreviewBaseUrl(workspaceRoot, {
+    title: "Connect local app preview",
+    prompt: "Run the project locally, then enter the full URL where it is available. Scenario Tools will load the isolated preview shell from this app host.",
+    placeHolder: getPreviewUrlPlaceholder(),
+  });
+  if (!previewBaseUrl) {
+    return;
+  }
 
   const schemaPath = path.join(
     workspaceRoot,
@@ -292,7 +302,7 @@ export async function openIsolatedPreview(
 
   await openPanel(
     context,
-    `http://localhost:5173/scenario-preview.html?scenarioToolsVersion=${encodeURIComponent(PREVIEW_GENERATOR_VERSION)}&t=${Date.now()}`,
+    buildScenarioPreviewUrl(previewBaseUrl, PREVIEW_GENERATOR_VERSION, scenarioName),
     schemaPath,
     sidecarPath,
     scenarioName,

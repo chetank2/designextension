@@ -40,8 +40,9 @@ export const storybookRuntimeAdapter: RuntimeAdapter = {
     // Future: generate a Storybook story file for the scenario.
   },
 
-  getPreviewUrl(input: PreviewUrlInput): string {
-    // Default Storybook dev server URL
-    return `http://localhost:6006/?path=/story/scenario--preview&t=${Date.now()}`;
+  getPreviewUrl(input: PreviewUrlInput): string | undefined {
+    const base = (input.baseUrl ?? "").replace(/\/+$/, "");
+    if (!base) return undefined;
+    return `${base}/?path=/story/scenario--preview&t=${Date.now()}`;
   },
 };

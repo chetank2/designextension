@@ -146,6 +146,28 @@ describe("toolbar toggle stability", () => {
   });
 });
 
+describe("layer tree icon rendering", () => {
+  it("renders role icons as SVG markup instead of literal text", () => {
+    const html = getComponentCanvasHtml(makeCanvasDoc(), [], "http://localhost:5173");
+    expect(html).toContain('roleIcon.innerHTML = ROLE_ICONS[designNode.role] || ""');
+    expect(html).not.toContain('roleIcon.textContent = ROLE_ICONS[designNode.role] || ""');
+  });
+});
+
+describe("properties rail containment", () => {
+  it("constrains the properties panel horizontally", () => {
+    const html = getComponentCanvasHtml(makeCanvasDoc(), [], "http://localhost:5173");
+    expect(html).toContain(".prop-panel { padding: 0; overflow-y: auto; overflow-x: hidden;");
+    expect(html).toContain(".prop-section { border-top: 1px solid var(--line); padding: 12px 16px; min-width: 0; overflow: hidden; }");
+  });
+
+  it("uses stack-safe property column wrappers for narrow rows", () => {
+    const html = getComponentCanvasHtml(makeCanvasDoc(), [], "http://localhost:5173");
+    expect(html).toContain('.prop-row-split { display: flex; gap: 12px; margin-bottom: 6px; min-width: 0; flex-direction: column; }');
+    expect(html).toContain('<div class="prop-col"><div class="prop-sublabel">Opacity</div>');
+  });
+});
+
 /* ══════════════════════════════════════════════════════════════════
    E) Read-only display fields
    ══════════════════════════════════════════════════════════════════ */
@@ -235,10 +257,10 @@ describe("flow controls", () => {
    ══════════════════════════════════════════════════════════════════ */
 
 describe("rename variant semantics", () => {
-  it("rename button says Label, not Rename", () => {
+  it("rename button says Label and uses inline rename", () => {
     const html = getComponentCanvasHtml(makeCanvasDoc(), [], "http://localhost:5173");
     expect(html).toContain('<span>Label</span>');
-    expect(html).toContain("scenario ID unchanged");
+    expect(html).toContain("startInlineRename");
   });
 });
 

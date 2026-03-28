@@ -3,8 +3,17 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ComponentScenarioFile, PropSchemaField } from "scenario-core";
 import { captureBridgeScriptTag, writeCaptureBridge } from "./capture-bridge.js";
+import { loadPreviewConfig } from "./preview/config.js";
 import { loadJsonFile } from "./scanner.js";
-import { inferPropValueFromSource } from "./mock-inference.js";
+import { classifyProp, inferPropValueFromSource, sanitizeSidecarProps } from "./mock-inference.js";
+import {
+  FALLBACK_COMPANY_A,
+  FALLBACK_CONTACT,
+  FALLBACK_DATE,
+  FALLBACK_ID,
+  FALLBACK_ITEM_DESCRIPTION,
+  FALLBACK_LOCATION,
+} from "./fallback-data.js";
 
 const HARNESS_HTML_FILE = "scenario-preview.html";
 const HARNESS_DIR = path.join(".scenario", "live-preview");
@@ -180,6 +189,9 @@ function toPosixPath(value: string): string {
 
 function safeScenarioValue(propName: string, field: PropSchemaField | undefined): string {
   if (field?.type === "boolean") {
+    if (/^(open|isOpen|canPreview|visible|isVisible|show|isShown)$/i.test(propName)) {
+      return "true";
+    }
     return "false";
   }
   if (field?.type === "number") {
@@ -193,6 +205,12 @@ function safeScenarioValue(propName: string, field: PropSchemaField | undefined)
   }
   if (field?.type === "array") {
     return "[]";
+  }
+  if (field?.type === "function") {
+    return `createUniversalStub(${JSON.stringify(propName)})`;
+  }
+  if (field?.type === "node") {
+    return "null";
   }
   return `createUniversalStub(${JSON.stringify(propName)})`;
 }
@@ -225,6 +243,206 @@ ${Object.entries(value as Record<string, unknown>)
   return JSON.stringify(value);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function deepMergePreviewValue(base: unknown, override: unknown): unknown {
+  if (Array.isArray(override)) {
+    return override;
+  }
+  if (!isPlainRecord(base) || !isPlainRecord(override)) {
+    return override === undefined ? base : override;
+  }
+
+  const result: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] = key in result
+      ? deepMergePreviewValue(result[key], value)
+      : value;
+  }
+  return result;
+}
+
+function enrichProcessedItemPreview(value: Record<string, unknown>): Record<string, unknown> {
+  const normalizeReconStatus = (input: unknown): "MATCH" | "SHORT" | "EXCESS" | "DAMAGED" => {
+    if (typeof input !== "string") return "MATCH";
+    const upper = input.toUpperCase();
+    if (upper === "MATCH" || upper === "SHORT" || upper === "EXCESS" || upper === "DAMAGED") {
+      return upper;
+    }
+    if (upper === "DELAYED" || upper === "WARNING" || upper === "REJECTED") return "SHORT";
+    return "MATCH";
+  };
+  const normalizeReviewAction = (input: unknown): "PENDING" | "ACCEPTED" | "REJECTED" | "OVERRIDDEN" => {
+    if (typeof input !== "string") return "PENDING";
+    const upper = input.toUpperCase();
+    if (upper === "PENDING" || upper === "ACCEPTED" || upper === "REJECTED" || upper === "OVERRIDDEN") {
+      return upper;
+    }
+    return "PENDING";
+  };
+  const normalizeSeverity = (input: unknown): "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" => {
+    if (typeof input !== "string") return "MEDIUM";
+    const upper = input.toUpperCase();
+    if (upper === "LOW" || upper === "MEDIUM" || upper === "HIGH" || upper === "CRITICAL") {
+      return upper;
+    }
+    return "MEDIUM";
+  };
+  const normalizeStatusLabel = (input: unknown): "Matched" | "Needs Review" | "Skipped" | "Unmapped" => {
+    if (typeof input !== "string") return "Needs Review";
+    if (input === "Matched" || input === "Needs Review" || input === "Skipped" || input === "Unmapped") {
+      return input;
+    }
+    if (/match/i.test(input)) return "Matched";
+    if (/skip/i.test(input)) return "Skipped";
+    if (/unmapped/i.test(input)) return "Unmapped";
+    return "Needs Review";
+  };
+  const statusLabel = normalizeStatusLabel(value.statusLabel);
+  const lineItems = Array.isArray(value.lineItems)
+    ? value.lineItems.map((line, index) => {
+      const record = isPlainRecord(line) ? line : {};
+      const sentQty = typeof record.sentQty === "number" ? record.sentQty : 6;
+      const receivedQty = typeof record.receivedQty === "number" ? record.receivedQty : sentQty;
+      const damagedQty = typeof record.damagedQty === "number" ? record.damagedQty : 0;
+      return {
+        id: typeof record.id === "string" ? record.id : `line-${index + 1}`,
+        sku: typeof record.sku === "string" ? record.sku : null,
+        description: typeof record.description === "string" ? record.description : FALLBACK_ITEM_DESCRIPTION,
+        sentQty,
+        receivedQty,
+        damagedQty,
+        difference: typeof record.difference === "number" ? record.difference : receivedQty - sentQty,
+        reconStatus: normalizeReconStatus(record.reconStatus),
+        reviewAction: normalizeReviewAction(record.reviewAction),
+        note: typeof record.note === "string" ? record.note : null,
+      };
+    })
+    : [];
+
+  const awb = typeof value.awbNumber === "string"
+    ? value.awbNumber
+    : (typeof value.id === "string" ? value.id : FALLBACK_ID);
+  const fromName = typeof value.fromName === "string" ? value.fromName : FALLBACK_COMPANY_A;
+  const fromSubtext = typeof value.fromSubtext === "string" ? value.fromSubtext : FALLBACK_LOCATION;
+  const toName = typeof value.toName === "string" ? value.toName : FALLBACK_CONTACT;
+  const toSubtext = typeof value.toSubtext === "string" ? value.toSubtext : FALLBACK_LOCATION;
+  const topLevelDescription = typeof value.description === "string" ? value.description : null;
+  const topLevelRemarks = typeof value.remarks === "string" ? value.remarks : null;
+  const topLevelConditionNotes = typeof value.conditionNotes === "string" ? value.conditionNotes : null;
+  const confidenceLabel = typeof value.confidenceLabel === "string" ? value.confidenceLabel : "Low";
+  const stampPresent = typeof value.stampPresent === "boolean" ? value.stampPresent : false;
+  const signaturePresent = typeof value.signaturePresent === "boolean" ? value.signaturePresent : false;
+  const receivedQty = typeof value.receivedQty === "number"
+    ? value.receivedQty
+    : (lineItems.length > 0 ? Number(lineItems.reduce((sum, line) => sum + Number((line as Record<string, unknown>).receivedQty ?? 0), 0)) : 6);
+  const sentQty = typeof value.sentQty === "number"
+    ? value.sentQty
+    : (lineItems.length > 0 ? Number(lineItems.reduce((sum, line) => sum + Number((line as Record<string, unknown>).sentQty ?? 0), 0)) : receivedQty);
+
+  const systemData = isPlainRecord(value.systemData) ? value.systemData : {};
+  const ocrData = isPlainRecord(value.ocrData) ? value.ocrData : {};
+
+  return {
+    ...value,
+    awbNumber: awb,
+    shipmentId: typeof value.shipmentId === "string" ? value.shipmentId : `PTL-${awb}`,
+    fromName,
+    fromSubtext,
+    toName,
+    toSubtext,
+    transporter: typeof value.transporter === "string" ? value.transporter : FALLBACK_COMPANY_A,
+    consigneeName: typeof value.consigneeName === "string" ? value.consigneeName : toName,
+    statusLabel,
+    statusVariant: typeof value.statusVariant === "string"
+      ? value.statusVariant
+      : (statusLabel === "Matched" ? "success" : statusLabel === "Skipped" ? "secondary" : statusLabel === "Unmapped" ? "danger" : "warning"),
+    reason: typeof value.reason === "string" ? value.reason : "No uploaded image mapped to this selected AWB",
+    confidence: typeof value.confidence === "number" ? value.confidence : 65,
+    confidenceLabel,
+    stampPresent,
+    signaturePresent,
+    sentQty,
+    receivedQty,
+    difference: typeof value.difference === "number" ? value.difference : receivedQty - sentQty,
+    finalDocumentDecision: typeof value.finalDocumentDecision === "string" ? value.finalDocumentDecision : null,
+    deliveryReviewStatus: typeof value.deliveryReviewStatus === "string" ? value.deliveryReviewStatus : null,
+    systemData: {
+      awbNumber: typeof systemData.awbNumber === "string" ? systemData.awbNumber : awb,
+      shipmentId: typeof systemData.shipmentId === "string" ? systemData.shipmentId : `PTL-${awb}`,
+      fromName: typeof systemData.fromName === "string" ? systemData.fromName : fromName,
+      fromSubtext: typeof systemData.fromSubtext === "string" ? systemData.fromSubtext : fromSubtext,
+      toName: typeof systemData.toName === "string" ? systemData.toName : toName,
+      toSubtext: typeof systemData.toSubtext === "string" ? systemData.toSubtext : toSubtext,
+      transporter: typeof systemData.transporter === "string" ? systemData.transporter : FALLBACK_COMPANY_A,
+      deliveredDate: typeof systemData.deliveredDate === "string" ? systemData.deliveredDate : FALLBACK_DATE,
+      packages: typeof systemData.packages === "number" ? systemData.packages : sentQty,
+    },
+    ocrData: {
+      extractedAwb: typeof ocrData.extractedAwb === "string" ? ocrData.extractedAwb : awb,
+      extractedConsignee: typeof ocrData.extractedConsignee === "string" ? ocrData.extractedConsignee : (typeof value.extractedConsignee === "string" ? value.extractedConsignee : toName),
+      extractedDeliveryDate: typeof ocrData.extractedDeliveryDate === "string" ? ocrData.extractedDeliveryDate : (typeof value.extractedDeliveryDate === "string" ? value.extractedDeliveryDate : FALLBACK_DATE),
+      extractedFrom: typeof ocrData.extractedFrom === "string" ? ocrData.extractedFrom : (typeof value.extractedFrom === "string" ? value.extractedFrom : fromName),
+      extractedTo: typeof ocrData.extractedTo === "string" ? ocrData.extractedTo : (typeof value.extractedTo === "string" ? value.extractedTo : toName),
+      receivedQuantityNotes: typeof ocrData.receivedQuantityNotes === "string" ? ocrData.receivedQuantityNotes : lineItems.map((line) => String((line as Record<string, unknown>).receivedQty ?? 0)).join("\n"),
+      stampPresent: typeof ocrData.stampPresent === "boolean" ? ocrData.stampPresent : stampPresent,
+      signaturePresent: typeof ocrData.signaturePresent === "boolean" ? ocrData.signaturePresent : signaturePresent,
+      remarks: typeof ocrData.remarks === "string" ? ocrData.remarks : topLevelRemarks,
+      conditionNotes: typeof ocrData.conditionNotes === "string" ? ocrData.conditionNotes : topLevelConditionNotes,
+      description: typeof ocrData.description === "string"
+        ? ocrData.description
+        : (topLevelDescription ?? lineItems.map((line) => String((line as Record<string, unknown>).description ?? "")).join("\n")),
+      packages: typeof ocrData.packages === "number" ? ocrData.packages : receivedQty,
+      rawFields: isPlainRecord(ocrData.rawFields) ? ocrData.rawFields : {},
+    },
+    lineItems,
+    exceptions: Array.isArray(value.exceptions)
+      ? value.exceptions.map((exception, index) => {
+        const record = isPlainRecord(exception) ? exception : {};
+        return {
+          id: typeof record.id === "string" ? record.id : `ex-${index + 1}`,
+          type: typeof record.type === "string" ? record.type : "default",
+          severity: normalizeSeverity(record.severity),
+          description: typeof record.description === "string" ? record.description : "description",
+          resolved: typeof record.resolved === "boolean" ? record.resolved : false,
+        };
+      })
+      : [],
+    auditTrail: Array.isArray(value.auditTrail)
+      ? value.auditTrail.map((event, index) => {
+        const record = isPlainRecord(event) ? event : {};
+        return {
+          id: typeof record.id === "string" ? record.id : `audit-${index + 1}`,
+          timestamp: typeof record.timestamp === "string" ? record.timestamp : "09:30",
+          actor: typeof record.actor === "string" ? record.actor : "system",
+          description: typeof record.description === "string" ? record.description : "description",
+        };
+      })
+      : [],
+    ocrFields: isPlainRecord(value.ocrFields) ? value.ocrFields : {},
+  };
+}
+
+function enrichPreviewPropValue(propName: string, value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+
+  if (
+    propName === "item" ||
+    (
+      Array.isArray(value.lineItems) &&
+      ("fileName" in value || "confidenceLabel" in value || "statusLabel" in value)
+    )
+  ) {
+    return enrichProcessedItemPreview(value);
+  }
+
+  return value;
+}
+
 function buildPropsExpression(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
@@ -235,19 +453,49 @@ function buildPropsExpression(
     throw new Error(`Scenario "${scenarioName}" was not found in ${sidecar.componentId}.`);
   }
 
-  const merged = {
-    ...scenario.conditions,
-    ...scenario.props,
-  } as Record<string, unknown>;
+  const merged = sanitizeSidecarProps(
+    { ...scenario.conditions, ...scenario.props },
+    sidecar.propSchema,
+  );
   const mockData = scenario.mockData ?? {};
 
   const lines = Object.entries(sidecar.propSchema).map(([propName, field]) => {
+    const category = classifyProp(propName, field);
+
+    // Guard: never infer objects for callback or renderable props
+    if (category === "callback") {
+      if (propName in merged && typeof merged[propName] === "string") {
+        return `  ${JSON.stringify(propName)}: ${toExpression(merged[propName], propName)},`;
+      }
+      return `  ${JSON.stringify(propName)}: createUniversalStub(${JSON.stringify(propName)}),`;
+    }
+    if (category === "node") {
+      if (propName in merged) {
+        const val = merged[propName];
+        // Only pass through scalars and null — never pass objects as renderable content
+        if (val === null || typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+          return `  ${JSON.stringify(propName)}: ${toExpression(val, propName)},`;
+        }
+      }
+      return `  ${JSON.stringify(propName)}: null,`;
+    }
+
     if (propName in merged) {
-      return `  ${JSON.stringify(propName)}: ${toExpression(merged[propName])},`;
+      const explicitValue = enrichPreviewPropValue(propName, merged[propName]);
+      const inferredValue = inferPropValueFromSource(sourceText, propName, field);
+      const mergedValue = isPlainRecord(explicitValue) && isPlainRecord(inferredValue)
+        ? deepMergePreviewValue(inferredValue, explicitValue)
+        : explicitValue;
+      return `  ${JSON.stringify(propName)}: ${toExpression(mergedValue, propName)},`;
     }
 
     if (propName in mockData) {
-      return `  ${JSON.stringify(propName)}: ${toExpression(mockData[propName])},`;
+      const explicitValue = enrichPreviewPropValue(propName, mockData[propName]);
+      const inferredValue = inferPropValueFromSource(sourceText, propName, field);
+      const mergedValue = isPlainRecord(explicitValue) && isPlainRecord(inferredValue)
+        ? deepMergePreviewValue(inferredValue, explicitValue)
+        : explicitValue;
+      return `  ${JSON.stringify(propName)}: ${toExpression(mergedValue, propName)},`;
     }
 
     if (field.type === "object" || field.type === "unknown") {
@@ -280,24 +528,25 @@ function collectCssImports(sourceText: string): string[] {
   const matches = Array.from(
     sourceText.matchAll(/import\s+['"]([^'"]+\.css)['"]/g),
   );
-  const builtinCss = new Set([
-    "ft-design-system/styles.css",
-  ]);
   return Array.from(
     new Set(
       matches
         .map((match) => match[1] ?? "")
-        .filter((specifier) => Boolean(specifier) && !builtinCss.has(specifier)),
+        .filter((specifier) => Boolean(specifier)),
     ),
   );
 }
 
-function collectProviderImports(sourceText: string): Array<{ name: string; specifier: string }> {
+function collectProviderImports(
+  sourceText: string,
+  configWrappers?: Array<string | { name: string; importFrom: string; props?: Record<string, unknown> }>,
+): Array<{ name: string; specifier: string; props?: Record<string, unknown> }> {
   const matches = Array.from(
     sourceText.matchAll(/import\s+\{\s*([^}]+)\s*\}\s+from\s+['"]([^'"]+)['"]/g),
   );
 
-  const providers: Array<{ name: string; specifier: string }> = [];
+  const providers: Array<{ name: string; specifier: string; props?: Record<string, unknown> }> = [];
+  const seen = new Set<string>();
   const builtinProviders = new Set([
     "QueryClientProvider",
     "MemoryRouter",
@@ -313,20 +562,37 @@ function collectProviderImports(sourceText: string): Array<{ name: string; speci
     const specifier = match[2] ?? "";
 
     for (const name of names) {
-      if (name.endsWith("Provider") && !builtinProviders.has(name)) {
+      if (name.endsWith("Provider") && !builtinProviders.has(name) && !seen.has(name)) {
+        seen.add(name);
         providers.push({ name, specifier });
       }
     }
   }
 
-  return providers.filter(
-    (provider, index, items) =>
-      items.findIndex(
-        (candidate) =>
-          candidate.name === provider.name &&
-          candidate.specifier === provider.specifier,
-      ) === index,
-  );
+  // Merge enriched wrappers from PreviewConfig
+  if (configWrappers) {
+    for (const wrapper of configWrappers) {
+      if (typeof wrapper === "string") {
+        // Simple string wrapper — only add if not already present
+        if (!seen.has(wrapper) && !builtinProviders.has(wrapper)) {
+          seen.add(wrapper);
+          // Try to find import specifier from source text
+          const importMatch = sourceText.match(
+            new RegExp(`import\\s+\\{[^}]*\\b${wrapper}\\b[^}]*\\}\\s+from\\s+['"]([^'"]+)['"]`),
+          );
+          providers.push({ name: wrapper, specifier: importMatch?.[1] ?? wrapper });
+        }
+      } else {
+        // Enriched wrapper object
+        if (!seen.has(wrapper.name) && !builtinProviders.has(wrapper.name)) {
+          seen.add(wrapper.name);
+          providers.push({ name: wrapper.name, specifier: wrapper.importFrom, props: wrapper.props });
+        }
+      }
+    }
+  }
+
+  return providers;
 }
 
 function resolveImportSpecifier(input: {
@@ -346,7 +612,7 @@ function resolveImportSpecifier(input: {
   return posixPath.startsWith(".") ? posixPath : `./${posixPath}`;
 }
 
-function buildPreviewDataSource(input: {
+export function buildPreviewDataSource(input: {
   componentImportPath: string;
   componentId: string;
   importMode: "default" | "named";
@@ -394,19 +660,61 @@ export const previewMeta = {
   sourceFile: ${JSON.stringify(input.sidecar.filePath)},
 };
 
-export const previewProps = ${buildPropsExpression(input.sidecar, input.scenarioName, input.sourceText)};
+function applyPreviewVisibilityOverrides(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  var clone = { ...value };
+  var visibilityKeys = ["open", "isOpen", "canPreview", "visible", "isVisible", "show", "isShown"];
+  for (var i = 0; i < visibilityKeys.length; i++) {
+    var key = visibilityKeys[i];
+    if (Object.prototype.hasOwnProperty.call(clone, key) && typeof clone[key] === "boolean" && clone[key] === false) {
+      clone[key] = true;
+    }
+  }
+  return clone;
+}
+
+export const previewProps = applyPreviewVisibilityOverrides(${buildPropsExpression(input.sidecar, input.scenarioName, input.sourceText)});
+
+if (typeof window !== "undefined") {
+  window.__SCENARIO_PREVIEW_PROPS__ = {
+    componentId: previewMeta.componentId,
+    scenarioName: previewMeta.scenarioName,
+    props: previewProps,
+  };
+}
 
 export function PreviewComponent() {
-  return <Component {...previewProps} />;
+  return (
+    <div data-component={previewMeta.componentId} data-scenario-preview-root="true">
+      <Component {...previewProps} />
+    </div>
+  );
 }
 `;
 }
 
-function buildPreviewConfigSource(input: {
+/** Generate stub mock props for Auth-like providers */
+function generateProviderStubProps(providerName: string): Record<string, unknown> | undefined {
+  const lower = providerName.toLowerCase();
+  if (lower.includes("auth")) {
+    return {
+      user: { id: "preview-user", name: "Preview User", email: "preview@example.com" },
+      isAuthenticated: true,
+      login: "() => {}",
+      logout: "() => {}",
+    };
+  }
+  if (lower.includes("theme")) {
+    return { theme: "light" };
+  }
+  return undefined;
+}
+
+export function buildPreviewConfigSource(input: {
   mainPath: string;
   configDir: string;
   cssImports: string[];
-  providerImports: Array<{ name: string; specifier: string }>;
+  providerImports: Array<{ name: string; specifier: string; props?: Record<string, unknown> }>;
 }): string {
   const cssImportLines = Array.from(new Set(input.cssImports))
     .map((specifier) => `import ${JSON.stringify(specifier)};`)
@@ -417,6 +725,21 @@ function buildPreviewConfigSource(input: {
     .join("\n");
 
   const wrappers = input.providerImports.reduceRight((children, provider) => {
+    const explicitProps = provider.props;
+    const stubProps = generateProviderStubProps(provider.name);
+    const mergedProps = explicitProps ?? stubProps;
+
+    if (mergedProps) {
+      const propsEntries = Object.entries(mergedProps)
+        .map(([key, value]) => {
+          if (typeof value === "string" && /^\(.*\)\s*=>/.test(value)) {
+            return `${key}={${value}}`;
+          }
+          return `${key}={${JSON.stringify(value)}}`;
+        })
+        .join(" ");
+      return `<${provider.name} ${propsEntries}>${children}</${provider.name}>`;
+    }
     return `<${provider.name}>${children}</${provider.name}>`;
   }, "{children}");
 
@@ -425,7 +748,6 @@ import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cssVariables } from "ft-design-system";
-import "ft-design-system/styles.css";
 ${cssImportLines}
 ${providerImportLines}
 
@@ -441,7 +763,6 @@ export function applyPreviewDocumentStyles(): void {
 
   document.body.style.margin = "0";
   document.body.style.background = "var(--bg-primary, #f8fafc)";
-  document.body.style.fontFamily = "Inter, system-ui, sans-serif";
 }
 
 export function createPreviewQueryClient(): QueryClient {
@@ -621,7 +942,7 @@ async function ensurePreviewShell(input: {
   configPath: string;
   previewAppPath: string;
   cssImports: string[];
-  providerImports: Array<{ name: string; specifier: string }>;
+  providerImports: Array<{ name: string; specifier: string; props?: Record<string, unknown> }>;
 }): Promise<void> {
   const previewDir = path.dirname(input.configPath);
   await mkdir(previewDir, { recursive: true });
@@ -641,6 +962,7 @@ async function ensurePreviewShell(input: {
       toFileDir: previewDir,
       specifier: provider.specifier,
     }),
+    props: provider.props,
   }));
 
   await writeFile(
@@ -669,6 +991,10 @@ export async function generateIsolatedPreviewHarness(input: {
 
   const mainPath = path.join(input.workspaceRoot, "src", "main.tsx");
   const mainSource = await readFile(mainPath, "utf8").catch(() => "");
+  const appSource = await readFile(path.join(input.workspaceRoot, "src", "App.tsx"), "utf8").catch(() => "");
+
+  // Load preview config for cssEntries and wrappers
+  const previewConfig = await loadPreviewConfig(input.workspaceRoot);
 
   const previewDataPath = path.join(input.workspaceRoot, PREVIEW_DATA_FILE);
   const previewConfigPath = path.join(input.workspaceRoot, PREVIEW_CONFIG_FILE);
@@ -677,13 +1003,25 @@ export async function generateIsolatedPreviewHarness(input: {
   const previewDir = path.dirname(previewDataPath);
   await mkdir(previewDir, { recursive: true });
 
+  // Merge CSS from: config.cssEntries + main.tsx + App.tsx
+  const allCss = new Set<string>();
+  for (const css of previewConfig.cssEntries) allCss.add(css);
+  for (const css of collectCssImports(mainSource)) allCss.add(css);
+  for (const css of collectCssImports(appSource)) allCss.add(css);
+
+  // Merge providers from source scanning + config wrappers
+  const sourceProviders = collectProviderImports(
+    mainSource + "\n" + appSource,
+    previewConfig.preview.wrappers,
+  );
+
   await ensurePreviewShell({
     workspaceRoot: input.workspaceRoot,
     mainPath,
     configPath: previewConfigPath,
     previewAppPath,
-    cssImports: collectCssImports(mainSource),
-    providerImports: collectProviderImports(mainSource),
+    cssImports: Array.from(allCss),
+    providerImports: sourceProviders,
   });
 
   const actualComponentImportPath = toPosixPath(path.relative(previewDir, componentPath));

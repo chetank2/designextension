@@ -12,7 +12,7 @@ export function getComponentCanvasHtml(
   const nonce = String(Date.now());
   const canvasDocJson = JSON.stringify(canvasDoc);
   const pagesJson = JSON.stringify(pages);
-  const previewUrlJson = JSON.stringify(previewUrl || "http://localhost:5173");
+  const previewUrlJson = JSON.stringify(previewUrl || "");
 
   return `<!DOCTYPE html>
   <html lang="en">
@@ -35,7 +35,8 @@ export function getComponentCanvasHtml(
           <div class="canvas-wrap" id="canvas-area">
             <div class="component-set-frame" id="canvas-root"></div>
           </div>
-          <div class="preview-wrap" id="preview-area">
+          <div class="preview-backdrop" id="preview-area">
+            <button class="preview-close-btn" id="preview-close" title="Close preview overlay">&times;</button>
             <iframe id="preview-frame" src="${previewUrl ? previewUrl.replace(/&/g, "&amp;").replace(/"/g, "&quot;") : ""}" allow="clipboard-read; clipboard-write"></iframe>
           </div>
         </main>

@@ -244,6 +244,28 @@ describe("assessRendererReliability", () => {
     const combined = assessRendererReliability(advancedWithEffects);
     expect(combined.structuredReasons.some((r) => r.message.includes("unsupported effect"))).toBe(true);
   });
+
+  it("downgrades hybrid runtime schemas with low fidelity scores", () => {
+    const schema = buildSchema({
+      type: "frame",
+      id: "root",
+      children: [],
+    }, {
+      componentId: "DashboardHeader",
+      sourceFile: "src/DashboardHeader.tsx",
+      meta: {
+        schemaSource: "hybrid",
+        fidelityScore: 54,
+        fidelityWarnings: ["Runtime capture tree is shallow; layout fidelity may be incomplete."],
+      },
+    });
+
+    const assessment = assessRendererReliability(schema);
+    expect(assessment.status).toBe("partial");
+    expect(assessment.reasons.join(" ")).toContain("hybrid runtime/source schema");
+    expect(assessment.reasons.join(" ")).toContain("below the design-surface threshold");
+    expect(assessment.notes.join(" ")).toContain("Fidelity:");
+  });
 });
 
 /* ── Historical comparison tests ── */

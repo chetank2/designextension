@@ -26,6 +26,9 @@ export interface UISchemaDocument {
     figmaComponentId?: string;
     extractedAt?: string;
     wrapperPath?: string;
+    schemaSource?: "runtime" | "hybrid" | "extracted" | "source-fallback";
+    fidelityScore?: number;
+    fidelityWarnings?: string[];
     warnings?: string[];
   };
 }
@@ -46,12 +49,29 @@ export interface UIBaseNode {
   source?: {
     component?: string;
     elementHint?: string;
+    schemaSource?: "runtime" | "hybrid" | "extracted" | "source-fallback";
+    runtimeTag?: string;
+    runtimeRole?: string;
+    textSource?: "runtime" | "inferred" | "placeholder";
   };
   styleHints?: {
     css?: Record<string, string | number>;
     placeholderKind?: string;
     textVariant?: string;
     componentName?: string;
+    runtimeTextContent?: string;
+    runtimeValue?: string;
+    runtimePlaceholder?: string;
+    runtimeInputType?: string;
+    runtimeHref?: string;
+    runtimeSrc?: string;
+    runtimeAlt?: string;
+    runtimeClassName?: string;
+    runtimeSelected?: boolean;
+    runtimeDisabled?: boolean;
+    runtimeChecked?: boolean;
+    runtimeExpanded?: boolean;
+    runtimeSemanticKind?: string;
   };
 }
 
@@ -126,6 +146,9 @@ export interface UITextNode extends UIBaseNode {
   x?: number;
   y?: number;
   textAlign?: "left" | "center" | "right";
+  textDecoration?: string;
+  textTransform?: string;
+  fontStyle?: string;
 }
 
 export interface UIRectNode extends UIBaseNode {

@@ -161,8 +161,8 @@ describe("E2E Fixture: DashboardHeader", () => {
 
       // Optional props
       expect(component.propSchema.subtitle).toEqual({ type: "string", required: false });
-      // ReactNode is not a locally-defined type so it resolves to "unknown"
-      expect(component.propSchema.actions).toEqual({ type: "unknown", required: false });
+      // ReactNode is now recognized as a renderable "node" type
+      expect(component.propSchema.actions).toEqual({ type: "node", required: false });
 
       expect(component.requiredProps).toEqual(expect.arrayContaining(["title", "showBreadcrumbs"]));
       expect(component.optionalProps).toEqual(expect.arrayContaining(["subtitle", "actions"]));

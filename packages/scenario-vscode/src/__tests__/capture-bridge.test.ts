@@ -1,6 +1,11 @@
 import type { ComponentScenarioFile } from "scenario-core";
 import { test, expect } from "vitest";
-import { writeCapturedPropsToScenario } from "../capture-bridge.js";
+import {
+  buildCaptureBridgeSource,
+  matchCapturedComponentName,
+  normalizeCapturedComponentName,
+  writeCapturedPropsToScenario,
+} from "../capture-bridge.js";
 
 function buildScenario(name: string, description: string): ComponentScenarioFile["scenarios"][number] {
   return {
@@ -76,4 +81,33 @@ test("writes captured props to all scenarios when no target is provided", () => 
     });
     expect(scenario.mockData).toMatchObject({ telemetry: 42 });
   }
+});
+
+test("normalizes wrapped component names for runtime capture matching", () => {
+  expect(normalizeCapturedComponentName("Memo(EpodProcessDetailDrawer)")).toBe("epodprocessdetaildrawer");
+  expect(normalizeCapturedComponentName("ForwardRef(EpodProcessDetailDrawer)")).toBe("epodprocessdetaildrawer");
+  expect(normalizeCapturedComponentName("withRouter(EpodProcessDetailDrawer)")).toBe("epodprocessdetaildrawer");
+});
+
+test("matches wrapped runtime component names back to known sidecar ids", () => {
+  const matched = matchCapturedComponentName(
+    ["EpodProcessDetailDrawer", "EpodPageHeader"],
+    "Memo(EpodProcessDetailDrawer)",
+  );
+  expect(matched).toBe("EpodProcessDetailDrawer");
+});
+
+test("matches loosely wrapped runtime component names back to known sidecar ids", () => {
+  const matched = matchCapturedComponentName(
+    ["EpodProcessDetailDrawer"],
+    "withTracking(ForwardRef(EpodProcessDetailDrawer))",
+  );
+  expect(matched).toBe("EpodProcessDetailDrawer");
+});
+
+test("bridge seeds captured props from preview harness globals and prefers preview roots", () => {
+  const source = buildCaptureBridgeSource(["EpodProcessDetailDrawer"]);
+  expect(source).toContain("window.__SCENARIO_PREVIEW_PROPS__");
+  expect(source).toContain("data-scenario-preview-root");
+  expect(source).toContain("seedFromPreviewHarness");
 });

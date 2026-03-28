@@ -7,6 +7,8 @@ export type PropType =
   | "enum"
   | "object"
   | "array"
+  | "function"
+  | "node"
   | "unknown";
 
 export interface PropSchemaField {
@@ -58,14 +60,21 @@ export interface ValidationIssue {
   severity: "error" | "warning";
 }
 
+export interface EnrichedWrapper {
+  name: string;
+  importFrom: string;
+  props?: Record<string, unknown>;
+}
+
 export interface PreviewConfig {
   framework: string;
   runtime: string;
   cssEntries: string[];
   excludeComponents: string[];
   preview: {
-    wrappers: string[];
+    wrappers: Array<string | EnrichedWrapper>;
     routeWrapper: string;
+    baseUrl?: string;
   };
   capture: {
     enabled: boolean;

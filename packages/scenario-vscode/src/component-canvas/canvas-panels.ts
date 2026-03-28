@@ -69,7 +69,7 @@ export function getPanelsScript(_nonce: string): string {
 
         function tokenSelectOptions(category, currentValue, includeNoneLabel) {
           var options = [];
-          if (includeNoneLabel) options.push({ value: "", label: includeNoneLabel });
+          if (includeNoneLabel) options.push({ value: "", label: includeNoneLabel === "Custom" ? "Custom \\u2014 or select a token" : includeNoneLabel });
           tokensByCategory(category).forEach(function(token) {
             var label = token.name + (token.value ? " \\u00b7 " + token.value : "");
             options.push({ value: token.name, label: label });
@@ -160,6 +160,16 @@ export function getPanelsScript(_nonce: string): string {
           if (r) result.radius = r;
           if (css.opacity != null) result.opacity = css.opacity;
           return result;
+        }
+
+        function sectionOpen(sectionId, title, extras) {
+          var isCollapsed = collapsedPropSections.has(sectionId);
+          var chevron = '<span class="prop-section-chevron' + (isCollapsed ? ' collapsed' : '') + '">' + canvasIcon("chevron-down", 10) + '</span>';
+          return '<div class="prop-section" data-section-id="' + sectionId + '"><div class="prop-section-title" data-section-toggle="' + sectionId + '">' + chevron + title + (extras || '') + '</div>' +
+            '<div class="prop-section-body"' + (isCollapsed ? ' style="display:none;"' : '') + '>';
+        }
+        function sectionClose() {
+          return '</div></div>';
         }
 
         function makeAlignGrid(node) {
@@ -262,7 +272,7 @@ export function getPanelsScript(_nonce: string): string {
           var h = '';
 
           // Position
-          h += '<div class="prop-section"><div class="prop-section-title">Position' + propConfidenceBadge(designNode, "position") + '</div>';
+          h += sectionOpen("position", 'Position' + propConfidenceBadge(designNode, "position"));
           h += '<div class="prop-row">';
           h += makePropField("X", node.x != null ? node.x : 0, "px", false, "x");
           h += makePropField("Y", node.y != null ? node.y : 0, "px", false, "y");
@@ -272,10 +282,10 @@ export function getPanelsScript(_nonce: string): string {
           h += '<button class="icon-btn" data-action="flipH" title="Flip horizontal">' + canvasIcon("flip-h", 14) + '</button>';
           h += '<button class="icon-btn" data-action="flipV" title="Flip vertical">' + canvasIcon("flip-v", 14) + '</button>';
           h += '</div>';
-          h += '</div>';
+          h += sectionClose();
 
           // Layout
-          h += '<div class="prop-section"><div class="prop-section-title">Layout' + propConfidenceBadge(designNode, "layout") + supportBadge("layout.flow") + '</div>';
+          h += sectionOpen("layout", 'Layout' + propConfidenceBadge(designNode, "layout") + supportBadge("layout.flow"));
 
           if (node.type === "frame") {
             var dir = effectiveFrameLayout(node);
@@ -292,7 +302,7 @@ export function getPanelsScript(_nonce: string): string {
 
           if (node.type === "frame") {
             h += '<div class="prop-row-split">';
-            h += '<div><div class="prop-sublabel">Alignment</div>' + makeAlignGrid(node) + '</div>';
+            h += '<div><div class="prop-sublabel">Alignment</div>' + makeAlignGrid(node) + '<div class="prop-hint">Controls flex alignment within this container</div></div>';
             h += '<div><div class="prop-sublabel">Gap</div>' + makeDropdown(tokenName(node.gap) || "", tokenSelectOptions("spacing", tokenName(node.gap), "Custom"), "gap.token") + makePropField(canvasIcon("gap", 12), node.gap != null ? node.gap : 0, "px", false, "gap") + '</div>';
             h += '</div>';
 
@@ -324,18 +334,18 @@ export function getPanelsScript(_nonce: string): string {
             h += makePropField(canvasIcon("padding-v", 12), marginV, "px", false, "margin.vertical");
             h += '</div>';
           }
-          h += '</div>';
+          h += sectionClose();
 
           // Appearance
           var nodeRadius = node.radius != null ? node.radius : (cssFallback.radius || 0);
           var nodeOpacity = node.opacity != null ? node.opacity : (cssFallback.opacity != null ? cssFallback.opacity : 1);
-          h += '<div class="prop-section"><div class="prop-section-title">Appearance' + propConfidenceBadge(designNode, "appearance") + supportBadge("appearance.fill") + '</div>';
+          h += sectionOpen("appearance", 'Appearance' + propConfidenceBadge(designNode, "appearance") + supportBadge("appearance.fill"));
           h += '<div class="prop-row">';
-          h += '<div style="flex:1;"><div class="prop-sublabel">Opacity</div>' + makePropField(canvasIcon("opacity", 12), Math.round(nodeOpacity * 100), "%", false, "opacity") + '</div>';
-          h += '<div style="flex:1;"><div class="prop-sublabel">Corner Radius</div>' + makeDropdown(tokenName(nodeRadius) || "", tokenSelectOptions("radius", tokenName(nodeRadius), "Custom"), "radius.token") + makePropField(canvasIcon("radius", 12), nodeRadius, "px", false, "radius") + '</div>';
+          h += '<div class="prop-col"><div class="prop-sublabel">Opacity</div>' + makePropField(canvasIcon("opacity", 12), Math.round(nodeOpacity * 100), "%", false, "opacity") + '</div>';
+          h += '<div class="prop-col"><div class="prop-sublabel">Corner Radius</div>' + makeDropdown(tokenName(nodeRadius) || "", tokenSelectOptions("radius", tokenName(nodeRadius), "Custom"), "radius.token") + makePropField(canvasIcon("radius", 12), nodeRadius, "px", false, "radius") + '</div>';
           h += supportNote("appearance.fill");
           h += '</div>';
-          h += '</div>';
+          h += sectionClose();
 
           // Text
           if (node.type === "text") {
@@ -346,7 +356,7 @@ export function getPanelsScript(_nonce: string): string {
             var weights = [100, 200, 300, 400, 500, 600, 700, 800, 900];
             var currentWeight = node.fontWeight || 400;
 
-            h += '<div class="prop-section"><div class="prop-section-title">Text' + supportBadge("typography.font") + '</div>';
+            h += sectionOpen("text", 'Text' + supportBadge("typography.font"));
             h += '<div class="prop-sublabel">Font</div>';
             h += makeDropdown(currentFont, fontFamilies, "fontFamily");
             h += '<div class="prop-row">';
@@ -374,7 +384,7 @@ export function getPanelsScript(_nonce: string): string {
             h += '<div class="prop-sublabel">Color</div>';
             h += makeColorRow(node.color || "#000000", null, null, "color");
             h += supportNote("typography.font");
-            h += '</div>';
+            h += sectionClose();
           }
 
           // Fill
@@ -382,7 +392,7 @@ export function getPanelsScript(_nonce: string): string {
           var fillsFromNode = node.fills && node.fills.length > 0;
           if (fillsFromNode) { allFills = node.fills; }
           else if (cssFallback.fills.length > 0) { allFills = cssFallback.fills; }
-          h += '<div class="prop-section"><div class="prop-section-title">Fill' + supportBadge("appearance.fill") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span></div>';
+          h += sectionOpen("fill", 'Fill' + supportBadge("appearance.fill") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span>');
           if (allFills.length > 0) {
             allFills.forEach(function(fill, i) {
               var fillOpacity = fill.opacity != null ? fill.opacity : 1;
@@ -392,14 +402,14 @@ export function getPanelsScript(_nonce: string): string {
             h += '<div class="empty-section">No fill</div>';
           }
           h += supportNote("appearance.fill");
-          h += '</div>';
+          h += sectionClose();
 
           // Stroke
           var allStrokes = [];
           if (node.strokes && node.strokes.length > 0) { allStrokes = node.strokes; }
           else if (node.borderColor || node.borderWidth) { allStrokes = [{ color: node.borderColor || "#000", width: node.borderWidth || 1 }]; }
           else if (cssFallback.strokes.length > 0) { allStrokes = cssFallback.strokes; }
-          h += '<div class="prop-section"><div class="prop-section-title">Stroke' + supportBadge("appearance.stroke") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span></div>';
+          h += sectionOpen("stroke", 'Stroke' + supportBadge("appearance.stroke") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span>');
           if (allStrokes.length > 0) {
             allStrokes.forEach(function(s, i) {
               var strokeOpacity = s.opacity != null ? s.opacity : 1;
@@ -410,14 +420,14 @@ export function getPanelsScript(_nonce: string): string {
             h += '<div class="empty-section">No stroke</div>';
           }
           h += supportNote("appearance.stroke");
-          h += '</div>';
+          h += sectionClose();
 
           // Effects
           var allEffects = [];
           if (node.effects && node.effects.length > 0) { allEffects = node.effects; }
           else if (node.boxShadow || node.shadow) { allEffects = [{ type: "shadow", value: node.boxShadow || node.shadow }]; }
           else if (cssFallback.effects.length > 0) { allEffects = cssFallback.effects; }
-          h += '<div class="prop-section"><div class="prop-section-title">Effects' + supportBadge("appearance.effects") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span></div>';
+          h += sectionOpen("effects", 'Effects' + supportBadge("appearance.effects") + '<span class="section-add-btn">' + canvasIcon("add", 12) + '</span>');
           if (allEffects.length > 0) {
             allEffects.forEach(function(fx, i) {
               if (fx.type === "shadow") {
@@ -433,7 +443,7 @@ export function getPanelsScript(_nonce: string): string {
             h += '<div class="empty-section">No effects</div>';
           }
           h += supportNote("appearance.effects");
-          h += '</div>';
+          h += sectionClose();
 
           // Unsupported properties (read-only, greyed out)
           var unsupportedEntries = [];
@@ -441,7 +451,13 @@ export function getPanelsScript(_nonce: string): string {
             if (node[key] != null) unsupportedEntries.push([key, node[key]]);
           });
           if (unsupportedEntries.length > 0) {
-            h += '<div class="prop-section" style="opacity:0.72;"><div class="prop-section-title">Unsupported' + supportBadge("advanced.unsupported") + '</div>';
+            h += '<div class="prop-section" style="opacity:0.72;" data-section-id="unsupported">';
+            h += '<div class="prop-section-title" data-section-toggle="unsupported">';
+            var _unsupCollapsed = collapsedPropSections.has("unsupported");
+            h += '<span class="prop-section-chevron' + (_unsupCollapsed ? ' collapsed' : '') + '">' + canvasIcon("chevron-down", 10) + '</span>';
+            h += 'Unsupported' + supportBadge("advanced.unsupported") + '</div>';
+            h += '<div class="prop-section-body"' + (_unsupCollapsed ? ' style="display:none;"' : '') + '>';
+            h += '<div class="prop-hint" style="margin-bottom:8px;">These properties were extracted from your code but can\\u2019t be edited in the canvas yet.</div>';
             unsupportedEntries.forEach(function(entry) {
               var name = entry[0], value = entry[1];
               var displayVal = typeof value === "object" ? JSON.stringify(value) : String(value);
@@ -451,7 +467,7 @@ export function getPanelsScript(_nonce: string): string {
               h += '</div>';
             });
             h += supportNote("advanced.unsupported");
-            h += '</div>';
+            h += '</div></div>';
           }
 
           panel.innerHTML = h;

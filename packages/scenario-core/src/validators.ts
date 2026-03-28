@@ -272,10 +272,20 @@ export function validatePreviewConfig(config: unknown): ValidationIssue[] {
     } else {
       const preview = cfg.preview as Record<string, unknown>;
       if (preview.wrappers !== undefined && !Array.isArray(preview.wrappers)) {
-        pushIssue(issues, "preview.wrappers", "preview.wrappers must be an array of strings.", "error");
+        pushIssue(issues, "preview.wrappers", "preview.wrappers must be an array of strings or wrapper objects.", "error");
+      } else if (Array.isArray(preview.wrappers)) {
+        for (const wrapper of preview.wrappers) {
+          if (typeof wrapper !== "string" && (typeof wrapper !== "object" || wrapper === null || typeof (wrapper as Record<string, unknown>).name !== "string")) {
+            pushIssue(issues, "preview.wrappers", "Each wrapper must be a string or an object with at least a 'name' property.", "error");
+            break;
+          }
+        }
       }
       if (preview.routeWrapper !== undefined && typeof preview.routeWrapper !== "string") {
         pushIssue(issues, "preview.routeWrapper", "preview.routeWrapper must be a string.", "error");
+      }
+      if (preview.baseUrl !== undefined && typeof preview.baseUrl !== "string") {
+        pushIssue(issues, "preview.baseUrl", "preview.baseUrl must be a string.", "error");
       }
     }
   }

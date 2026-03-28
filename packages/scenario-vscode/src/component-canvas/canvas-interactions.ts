@@ -166,6 +166,10 @@ export function getInteractionsScript(_nonce: string): string {
         window.addEventListener("message", (event) => {
           const message = event.data;
           if (message.type === "update-document") {
+            // Check if this update is the result of a variant action we initiated
+            var _pending = pendingVariantAction;
+            pendingVariantAction = null;
+
             Object.assign(canvasDoc, message.document);
             // Rebuild token lookup from updated tokens
             canvasTokenList.length = 0;
@@ -178,13 +182,31 @@ export function getInteractionsScript(_nonce: string): string {
             // If a selectVariant hint was provided, find and select it
             if (message.selectVariant) {
               var idx = canvasDoc.variants.findIndex(function(v) { return v.scenarioName === message.selectVariant; });
-              selectedVariantIndex = idx >= 0 ? idx : null;
+              selectedVariantIndex = idx >= 0 ? idx : (canvasDoc.variants.length > 0 ? 0 : null);
             } else {
-              selectedVariantIndex = null;
+              selectedVariantIndex = canvasDoc.variants.length > 0 ? 0 : null;
             }
+
+            if (_pending) {
+              // This update resulted from a variant-level action — push undo entry, preserve history
+              var afterVariants = cloneVariants(canvasDoc.variants);
+              pushVariantUndoEntry(
+                _pending.label,
+                _pending.beforeVariants,
+                afterVariants,
+                _pending.beforeVariantIndex,
+                selectedVariantIndex
+              );
+            } else {
+              // External update (e.g. switch-page) — clear undo/redo history
+              undoStack.length = 0;
+              redoStack.length = 0;
+            }
+
             viewMode = getDefaultViewMode();
             if (selectedVariantIndex !== null && viewMode === "detail") detailIndex = selectedVariantIndex;
             renderAll();
+            if (typeof scheduleAutoRuntimeCapture === "function") scheduleAutoRuntimeCapture("document-update");
           }
           if (message.type === "writeback-result") {
             syncInProgress = false;
@@ -221,17 +243,52 @@ export function getInteractionsScript(_nonce: string): string {
           var node = findNode(variant.schema.root, selectedNodeId);
           if (!node) return;
 
+          var beforeSnapshot = cloneSchema(variant.schema);
           applyPropChange(node, prop, el.value);
+          var afterSnapshot = cloneSchema(variant.schema);
+          if (JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot)) {
+            pushUndoEntry("Change " + prop, beforeSnapshot, afterSnapshot, variant.scenarioName);
+          }
           markSelectedVariantDirty();
           renderCanvasOnly();
         });
 
         // Handle flow/align toggle buttons, checkboxes, text align
         propsPanel.addEventListener("click", function(e) {
+          // Section collapse toggle — handle before variant/node check
+          var sectionToggle = e.target.closest("[data-section-toggle]");
+          if (sectionToggle) {
+            var sectionId = sectionToggle.getAttribute("data-section-toggle");
+            var section = sectionToggle.closest("[data-section-id]");
+            var body = section ? section.querySelector(".prop-section-body") : null;
+            var chevron = sectionToggle.querySelector(".prop-section-chevron");
+            if (body) {
+              if (collapsedPropSections.has(sectionId)) {
+                collapsedPropSections.delete(sectionId);
+                body.style.display = "";
+                if (chevron) chevron.classList.remove("collapsed");
+              } else {
+                collapsedPropSections.add(sectionId);
+                body.style.display = "none";
+                if (chevron) chevron.classList.add("collapsed");
+              }
+            }
+            return;
+          }
+
           if (selectedVariantIndex === null || !selectedNodeId) return;
           var variant = canvasDoc.variants[selectedVariantIndex];
           var node = findNode(variant.schema.root, selectedNodeId);
           if (!node) return;
+
+          // Snapshot before any click-based mutation
+          var _clickBefore = cloneSchema(variant.schema);
+          function _pushClickUndo(label) {
+            var _clickAfter = cloneSchema(variant.schema);
+            if (JSON.stringify(_clickBefore) !== JSON.stringify(_clickAfter)) {
+              pushUndoEntry(label, _clickBefore, _clickAfter, variant.scenarioName);
+            }
+          }
 
           // Flow toggle
           var toggleBtn = e.target.closest(".toggle-btn[title]");
@@ -279,6 +336,7 @@ export function getInteractionsScript(_nonce: string): string {
                 }
               }
             });
+            _pushClickUndo("Change layout");
             markSelectedVariantDirty();
             renderCanvasOnly();
             return;
@@ -292,6 +350,7 @@ export function getInteractionsScript(_nonce: string): string {
             group.querySelectorAll(".toggle-btn").forEach(function(btn) {
               btn.classList.toggle("active", btn === alignBtn);
             });
+            _pushClickUndo("Change text align");
             markSelectedVariantDirty();
             renderCanvasOnly();
             return;
@@ -312,6 +371,7 @@ export function getInteractionsScript(_nonce: string): string {
             if (pos && pos.length === 2) {
               node.alignItems = vMap[pos[0]] || "center";
               node.justifyContent = hMap[pos[1]] || "center";
+              _pushClickUndo("Change alignment");
               markSelectedVariantDirty();
               renderCanvasOnly();
             }
@@ -326,6 +386,7 @@ export function getInteractionsScript(_nonce: string): string {
             var labelText = label ? label.textContent.trim() : "";
             if (labelText.indexOf("Clip") !== -1) {
               node.clipContent = checkbox.classList.contains("checked");
+              _pushClickUndo("Toggle clip content");
               markSelectedVariantDirty();
               renderCanvasOnly();
             }
@@ -341,6 +402,7 @@ export function getInteractionsScript(_nonce: string): string {
             } else if (action === "flipV") {
               node.scaleY = (node.scaleY || 1) * -1;
             }
+            _pushClickUndo("Flip " + (action === "flipH" ? "horizontal" : "vertical"));
             markSelectedVariantDirty();
             renderCanvasOnly();
             return;
@@ -406,6 +468,8 @@ export function getInteractionsScript(_nonce: string): string {
             } else if (secName === "Stroke" && node.strokes) {
               node.strokes.splice(rowIdx, 1);
             }
+            _pushClickUndo("Remove " + (secName || "item"));
+            markSelectedVariantDirty();
             renderCanvasOnly();
             renderProperties();
             return;
@@ -426,10 +490,100 @@ export function getInteractionsScript(_nonce: string): string {
               if (!node.effects) node.effects = [];
               node.effects.push({ type: "shadow", value: "0 2px 4px rgba(0,0,0,0.1)" });
             }
+            _pushClickUndo("Add " + (titleText || "item"));
+            markSelectedVariantDirty();
             renderCanvasOnly();
             renderProperties();
             return;
           }
         });
+
+        // ---- Undo/Redo toolbar buttons ----
+        document.getElementById("undo-btn")?.addEventListener("click", function() {
+          undoCanvasAction();
+        });
+        document.getElementById("redo-btn")?.addEventListener("click", function() {
+          redoCanvasAction();
+        });
+
+        // ---- Universal keyboard shortcuts ----
+        window.addEventListener("keydown", function(e) {
+          // Don't intercept when a text input/textarea/select is focused
+          // (let native text editing work), unless it's Cmd/Ctrl combos
+          var tag = e.target.tagName;
+          var isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+          var isMod = e.metaKey || e.ctrlKey;
+
+          // Undo: Cmd/Ctrl+Z (without Shift)
+          if (isMod && !e.shiftKey && e.key === "z") {
+            if (isInput && !canUndo()) return; // let native text undo work
+            e.preventDefault();
+            undoCanvasAction();
+            return;
+          }
+
+          // Redo: Cmd/Ctrl+Shift+Z or Cmd/Ctrl+Y
+          if ((isMod && e.shiftKey && e.key === "z") || (isMod && e.key === "y")) {
+            if (isInput && !canRedo()) return;
+            e.preventDefault();
+            redoCanvasAction();
+            return;
+          }
+
+          // Save: Cmd/Ctrl+S
+          if (isMod && !e.shiftKey && e.key === "s") {
+            e.preventDefault();
+            var saveBtn = document.getElementById("save-variant-btn");
+            if (saveBtn && !saveBtn.hasAttribute("disabled")) saveBtn.click();
+            return;
+          }
+
+          // Save as New: Cmd/Ctrl+Shift+S
+          if (isMod && e.shiftKey && e.key === "s") {
+            e.preventDefault();
+            var saveAsBtn = document.getElementById("save-as-new-variant-btn");
+            if (saveAsBtn && !saveAsBtn.hasAttribute("disabled")) saveAsBtn.click();
+            return;
+          }
+
+          // Zoom: Cmd/Ctrl+= (zoom in) and Cmd/Ctrl+- (zoom out)
+          if (isMod && (e.key === "=" || e.key === "+")) {
+            e.preventDefault();
+            zoomPercent = Math.min(500, zoomPercent + 10);
+            renderCanvas();
+            updateToolbarContext();
+            return;
+          }
+          if (isMod && e.key === "-") {
+            e.preventDefault();
+            zoomPercent = Math.max(10, zoomPercent - 10);
+            renderCanvas();
+            updateToolbarContext();
+            return;
+          }
+
+          // Fit: Cmd/Ctrl+0
+          if (isMod && e.key === "0") {
+            e.preventDefault();
+            var fitBtn = document.getElementById("zoom-fit");
+            if (fitBtn) fitBtn.click();
+            return;
+          }
+
+          // Escape: close popovers, deselect node
+          if (e.key === "Escape") {
+            // Close any open menus
+            var ctxMenu = document.getElementById("variant-context-menu");
+            if (ctxMenu) { ctxMenu.remove(); return; }
+            var stateMenu = document.getElementById("state-menu-popup");
+            if (stateMenu) { stateMenu.remove(); return; }
+            // Deselect node (keep variant selected)
+            if (selectedNodeId) {
+              selectedNodeId = null;
+              renderAll();
+              return;
+            }
+          }
+        }, true);
 `;
 }

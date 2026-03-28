@@ -8,6 +8,7 @@
  */
 
 import ts from "typescript";
+import path from "node:path";
 import type { PropSchema, PropSchemaField } from "scenario-core";
 
 /* ── Warning categories ── */
@@ -50,6 +51,21 @@ interface ComponentSignature {
   discoveredVia: ParsedComponent["discoveredVia"];
 }
 
+/** Type-reference names that represent React renderable content (not data objects). */
+const REACT_NODE_TYPES = new Set([
+  "ReactNode", "ReactElement", "JSXElement", "Element",
+]);
+
+/** Qualified names (e.g. React.ReactNode) that represent renderable content. */
+function isQualifiedNodeType(typeNode: ts.TypeReferenceNode): boolean {
+  const { typeName } = typeNode;
+  if (ts.isQualifiedName(typeName)) {
+    const right = typeName.right.text;
+    return REACT_NODE_TYPES.has(right);
+  }
+  return false;
+}
+
 function inferSchemaField(
   typeNode: ts.TypeNode | undefined,
 ): PropSchemaField | undefined {
@@ -58,6 +74,18 @@ function inferSchemaField(
   }
 
   if (ts.isUnionTypeNode(typeNode)) {
+    // Check if the union contains a ReactNode-like type (e.g. ReactNode | null)
+    const hasNodeType = typeNode.types.some(
+      (t) =>
+        (ts.isTypeReferenceNode(t) &&
+          ((ts.isIdentifier(t.typeName) && REACT_NODE_TYPES.has(t.typeName.text)) ||
+            isQualifiedNodeType(t))) ||
+        ts.isJsxElement(t as unknown as ts.Node),
+    );
+    if (hasNodeType) {
+      return { type: "node" };
+    }
+
     const literalValues = typeNode.types
       .filter(ts.isLiteralTypeNode)
       .map((literal) =>
@@ -67,6 +95,39 @@ function inferSchemaField(
 
     if (literalValues.length === typeNode.types.length) {
       return { type: "enum", values: literalValues };
+    }
+  }
+
+  // Function types: () => void, (args) => ReturnType
+  if (ts.isFunctionTypeNode(typeNode)) {
+    return { type: "function" };
+  }
+
+  // Type references: ReactNode, JSX.Element, React.ReactNode, etc.
+  if (ts.isTypeReferenceNode(typeNode)) {
+    const { typeName } = typeNode;
+
+    if (ts.isIdentifier(typeName)) {
+      if (REACT_NODE_TYPES.has(typeName.text)) {
+        return { type: "node" };
+      }
+      // MouseEventHandler, ChangeEventHandler, etc.
+      if (typeName.text.endsWith("EventHandler") || typeName.text.endsWith("Handler")) {
+        return { type: "function" };
+      }
+    }
+
+    if (isQualifiedNodeType(typeNode)) {
+      return { type: "node" };
+    }
+
+    // React.MouseEventHandler, etc.
+    if (
+      ts.isQualifiedName(typeName) &&
+      ts.isIdentifier(typeName.right) &&
+      (typeName.right.text.endsWith("EventHandler") || typeName.right.text.endsWith("Handler"))
+    ) {
+      return { type: "function" };
     }
   }
 
@@ -523,4 +584,305 @@ export function parseComponentProps(
   }
 
   return results[0];
+}
+
+/* ── Type-checker-based prop resolution ── */
+
+/**
+ * Map a TypeScript type (from the checker) to a PropSchemaField.
+ * This is much more accurate than AST-only `inferSchemaField` because
+ * it resolves imported types, type aliases, generics, and intersections.
+ */
+function inferSchemaFieldFromCheckerType(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+): PropSchemaField {
+  // Unwrap union types
+  if (type.isUnion()) {
+    const members = type.types.filter(
+      (t) => !(t.flags & ts.TypeFlags.Null) && !(t.flags & ts.TypeFlags.Undefined),
+    );
+
+    // Check for ReactNode-like in union
+    for (const member of type.types) {
+      const name = checker.typeToString(member);
+      if (REACT_NODE_TYPES.has(name) || name === "React.ReactNode" || name === "React.ReactElement") {
+        return { type: "node" };
+      }
+    }
+
+    // String literal union → enum
+    const literals = members
+      .filter((t) => t.isStringLiteral())
+      .map((t) => (t as ts.StringLiteralType).value);
+    if (literals.length > 0 && literals.length === members.length) {
+      return { type: "enum", values: literals };
+    }
+
+    // Single remaining non-null type → recurse
+    if (members.length === 1) {
+      return inferSchemaFieldFromCheckerType(checker, members[0]);
+    }
+  }
+
+  const flags = type.flags;
+
+  if (flags & ts.TypeFlags.String || flags & ts.TypeFlags.StringLiteral) {
+    return { type: "string" };
+  }
+  if (flags & ts.TypeFlags.Number || flags & ts.TypeFlags.NumberLiteral) {
+    return { type: "number" };
+  }
+  if (flags & ts.TypeFlags.Boolean || flags & ts.TypeFlags.BooleanLiteral) {
+    return { type: "boolean" };
+  }
+
+  // Check for function (call signatures)
+  const callSignatures = type.getCallSignatures();
+  if (callSignatures.length > 0) {
+    return { type: "function" };
+  }
+
+  // Check type name for ReactNode-like
+  const typeName = checker.typeToString(type);
+  if (REACT_NODE_TYPES.has(typeName) || typeName.startsWith("React.ReactNode") || typeName.startsWith("React.ReactElement")) {
+    return { type: "node" };
+  }
+  if (typeName.endsWith("EventHandler") || typeName.endsWith("Handler")) {
+    return { type: "function" };
+  }
+
+  // Array check
+  if (checker.isArrayType(type)) {
+    return { type: "array" };
+  }
+
+  // Object (has properties, no call signatures)
+  if (type.flags & ts.TypeFlags.Object) {
+    const objectType = type as ts.ObjectType;
+    if (objectType.objectFlags & ts.ObjectFlags.Interface ||
+        objectType.objectFlags & ts.ObjectFlags.Anonymous ||
+        objectType.objectFlags & ts.ObjectFlags.Reference) {
+      // Exclude array-like and function-like
+      if (!checker.isArrayType(type) && callSignatures.length === 0) {
+        return { type: "object" };
+      }
+    }
+  }
+
+  return { type: "unknown" };
+}
+
+/**
+ * Resolve prop schema using the TypeScript type checker.
+ * This follows imports, resolves type aliases, and handles generics.
+ */
+function resolvePropsWithChecker(
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile,
+  propsTypeName: string,
+): PropSchema | undefined {
+  // Find the props type symbol in the source file
+  for (const statement of sourceFile.statements) {
+    let symbol: ts.Symbol | undefined;
+
+    if (ts.isInterfaceDeclaration(statement) && statement.name.text === propsTypeName) {
+      symbol = checker.getSymbolAtLocation(statement.name);
+    } else if (ts.isTypeAliasDeclaration(statement) && statement.name.text === propsTypeName) {
+      symbol = checker.getSymbolAtLocation(statement.name);
+    }
+
+    if (symbol) {
+      const type = checker.getDeclaredTypeOfSymbol(symbol);
+      const properties = checker.getPropertiesOfType(type);
+      const schema: PropSchema = {};
+
+      for (const prop of properties) {
+        const propType = checker.getTypeOfSymbol(prop);
+        const declaration = prop.valueDeclaration ?? prop.declarations?.[0];
+        const isOptional = Boolean(
+          declaration && ts.isPropertySignature(declaration) && declaration.questionToken,
+        );
+
+        schema[prop.name] = {
+          ...inferSchemaFieldFromCheckerType(checker, propType),
+          required: !isOptional,
+        };
+      }
+
+      return Object.keys(schema).length > 0 ? schema : undefined;
+    }
+  }
+
+  // Try to find imported type - search for import statement
+  for (const statement of sourceFile.statements) {
+    if (
+      ts.isImportDeclaration(statement) &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings)
+    ) {
+      for (const specifier of statement.importClause.namedBindings.elements) {
+        if (specifier.name.text === propsTypeName) {
+          const symbol = checker.getSymbolAtLocation(specifier.name);
+          if (symbol) {
+            const resolved = checker.getAliasedSymbol(symbol);
+            const type = checker.getDeclaredTypeOfSymbol(resolved);
+            const properties = checker.getPropertiesOfType(type);
+            const schema: PropSchema = {};
+
+            for (const prop of properties) {
+              const propType = checker.getTypeOfSymbol(prop);
+              const declaration = prop.valueDeclaration ?? prop.declarations?.[0];
+              const isOptional = Boolean(
+                declaration && ts.isPropertySignature(declaration) && declaration.questionToken,
+              );
+
+              schema[prop.name] = {
+                ...inferSchemaFieldFromCheckerType(checker, propType),
+                required: !isOptional,
+              };
+            }
+
+            return Object.keys(schema).length > 0 ? schema : undefined;
+          }
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Pre-built TypeScript program + checker for batch parsing.
+ * Create once per workspace scan via `createProjectTypeChecker`,
+ * then pass to `parseComponentFileWithProgram` for each file.
+ */
+export interface ProjectTypeChecker {
+  program: ts.Program;
+  checker: ts.TypeChecker;
+}
+
+/**
+ * Create a TypeScript program for the given project root.
+ * This is expensive — call once per scan, not per file.
+ * Returns undefined if tsconfig.json is not found or program creation fails.
+ */
+export function createProjectTypeChecker(projectRoot: string): ProjectTypeChecker | undefined {
+  try {
+    const tsconfigPath = ts.findConfigFile(projectRoot, ts.sys.fileExists, "tsconfig.json");
+    if (!tsconfigPath) return undefined;
+
+    const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+    const parsedConfig = ts.parseJsonConfigFileContent(
+      configFile.config,
+      ts.sys,
+      path.dirname(tsconfigPath),
+    );
+    const program = ts.createProgram(parsedConfig.fileNames, {
+      ...parsedConfig.options,
+      noEmit: true,
+    });
+    return { program, checker: program.getTypeChecker() };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Parse a component file using a TypeScript program for full type resolution.
+ * Falls back to single-file parsing if program creation fails.
+ *
+ * @param filePath Absolute path to the component file
+ * @param sourceText Source text of the component file
+ * @param projectRootOrChecker Workspace root directory OR a pre-built ProjectTypeChecker
+ */
+export function parseComponentFileWithProgram(
+  filePath: string,
+  sourceText: string,
+  projectRootOrChecker: string | ProjectTypeChecker,
+): ParsedComponent[] {
+  // First, do the AST-only parse to discover components and get basic schemas
+  const baseResults = parseComponentFile(filePath, sourceText);
+
+  // Resolve or create checker
+  let program: ts.Program | undefined;
+  let checker: ts.TypeChecker | undefined;
+
+  if (typeof projectRootOrChecker === "string") {
+    const result = createProjectTypeChecker(projectRootOrChecker);
+    if (result) {
+      program = result.program;
+      checker = result.checker;
+    }
+  } else {
+    program = projectRootOrChecker.program;
+    checker = projectRootOrChecker.checker;
+  }
+
+  if (!checker || !program) {
+    return baseResults;
+  }
+
+  // Get the source file from the program (with resolved modules)
+  const programSourceFile = program.getSourceFile(filePath);
+  if (!programSourceFile) {
+    return baseResults;
+  }
+
+  // Enhance each component's propSchema with type-checker resolution
+  return baseResults.map((component) => {
+    if (component.propSchemaStatus === "resolved" && Object.keys(component.propSchema).length > 0) {
+      // Already resolved from local types — but enhance individual fields
+      // that are "unknown" by re-resolving with the checker
+      const enhancedSchema = resolvePropsWithChecker(
+        checker,
+        programSourceFile,
+        component.propsTypeName,
+      );
+      if (enhancedSchema) {
+        const merged: PropSchema = {};
+        for (const [name, field] of Object.entries(component.propSchema)) {
+          const enhanced = enhancedSchema[name];
+          if (enhanced && (field.type === "unknown" || enhanced.type !== "unknown")) {
+            merged[name] = { ...enhanced, required: field.required };
+          } else {
+            merged[name] = field;
+          }
+        }
+        return {
+          ...component,
+          propSchema: merged,
+          editableProps: Object.keys(merged),
+          variantDrivers: detectVariantDrivers(merged),
+          requiredProps: Object.keys(merged).filter((n) => merged[n]?.required),
+          optionalProps: Object.keys(merged).filter((n) => !merged[n]?.required),
+        };
+      }
+    }
+
+    if (component.propSchemaStatus === "unresolved") {
+      // Props type was imported — try to resolve with checker
+      const resolvedSchema = resolvePropsWithChecker(
+        checker,
+        programSourceFile,
+        component.propsTypeName,
+      );
+      if (resolvedSchema) {
+        return {
+          ...component,
+          propSchema: resolvedSchema,
+          propSchemaStatus: "resolved" as const,
+          editableProps: Object.keys(resolvedSchema),
+          variantDrivers: detectVariantDrivers(resolvedSchema),
+          requiredProps: Object.keys(resolvedSchema).filter((n) => resolvedSchema[n]?.required),
+          optionalProps: Object.keys(resolvedSchema).filter((n) => !resolvedSchema[n]?.required),
+          warnings: [],
+          extractionWarnings: [],
+        };
+      }
+    }
+
+    return component;
+  });
 }

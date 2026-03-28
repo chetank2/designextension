@@ -34,6 +34,7 @@ const DEFAULT_CONFIG: PreviewConfig = {
   preview: {
     wrappers: [],
     routeWrapper: "MemoryRouter",
+    baseUrl: "",
   },
   capture: {
     enabled: false,
@@ -72,6 +73,7 @@ describe("loadPreviewConfig", () => {
       preview: {
         wrappers: ["ThemeProvider"],
         routeWrapper: "BrowserRouter",
+        baseUrl: "",
       },
       capture: {
         enabled: true,
@@ -152,7 +154,7 @@ describe("writeDefaultPreviewConfig", () => {
       runtime: "vite",
       cssEntries: ["app.css"],
       excludeComponents: [],
-      preview: { wrappers: ["AuthProvider"], routeWrapper: "MemoryRouter" },
+      preview: { wrappers: ["AuthProvider"], routeWrapper: "MemoryRouter", baseUrl: "" },
       capture: { enabled: true, include: ["Dialog"] },
     };
 

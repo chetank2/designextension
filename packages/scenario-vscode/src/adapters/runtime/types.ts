@@ -15,11 +15,13 @@ export interface PreviewShellInput {
 export interface PreviewUrlInput {
   workspaceRoot: string;
   generatorVersion: string;
+  /** Resolved preview base URL. When provided, adapters use this instead of a hardcoded default. */
+  baseUrl?: string;
 }
 
 export interface RuntimeAdapter {
   id: string;
   detect(workspaceRoot: string): Promise<boolean>;
   ensurePreviewShell(input: PreviewShellInput): Promise<void>;
-  getPreviewUrl(input: PreviewUrlInput): string;
+  getPreviewUrl(input: PreviewUrlInput): string | undefined;
 }

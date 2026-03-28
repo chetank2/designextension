@@ -2952,6 +2952,7 @@ export async function generateRenderSchemaFromSidecar(
     meta: {
       figmaComponentId: sidecar.figmaComponentId,
       extractedAt: new Date().toISOString(),
+      schemaSource: "extracted",
       warnings: context.warnings.length > 0 ? context.warnings : undefined,
     },
   };

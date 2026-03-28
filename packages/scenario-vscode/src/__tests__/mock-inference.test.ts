@@ -28,19 +28,19 @@ describe("defaultScalarForKey", () => {
   });
 
   it("returns a journey id for keys containing 'journeyId'", () => {
-    expect(defaultScalarForKey("journeyId")).toBe("JRNY-1024");
+    expect(defaultScalarForKey("journeyId")).toBe("journey-001");
   });
 
-  it("returns 'Sample Name' for generic name keys", () => {
-    expect(defaultScalarForKey("userName")).toBe("Sample Name");
+  it("returns a generic name for name keys", () => {
+    expect(defaultScalarForKey("userName")).toBe("Item 1");
   });
 
-  it("returns 'Mumbai Hub' for locationName", () => {
-    expect(defaultScalarForKey("locationName")).toBe("Mumbai Hub");
+  it("returns a generic location for locationName", () => {
+    expect(defaultScalarForKey("locationName")).toBe("Location A");
   });
 
   it("returns a vehicle number for vehicle keys", () => {
-    expect(defaultScalarForKey("vehicleNumber")).toBe("MH-12-AB-1024");
+    expect(defaultScalarForKey("vehicleNumber")).toBe("VEHICLE-001");
   });
 
   it("returns 180 for delay-related keys", () => {
@@ -48,11 +48,11 @@ describe("defaultScalarForKey", () => {
   });
 
   it("returns a date string for date keys", () => {
-    expect(defaultScalarForKey("createdDate")).toBe("2026-03-12");
+    expect(defaultScalarForKey("createdDate")).toBe("2026-01-01");
   });
 
   it("returns a time string for time keys", () => {
-    expect(defaultScalarForKey("arrivalTime")).toBe("09:30");
+    expect(defaultScalarForKey("arrivalTime")).toBe("09:00");
   });
 
   it("returns 'delayed' for status keys", () => {

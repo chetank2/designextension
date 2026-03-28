@@ -12,6 +12,9 @@ export function buildSchema(
     componentId: overrides?.componentId ?? "TestComponent",
     sourceFile: overrides?.sourceFile ?? "src/TestComponent.tsx",
     scenarioName: overrides?.scenarioName ?? "default",
+    width: overrides?.width,
+    height: overrides?.height,
+    meta: overrides?.meta,
     root,
   };
 }

@@ -3,19 +3,63 @@ import path from "node:path";
 import * as vscode from "vscode";
 import type { ComponentScenarioFile } from "scenario-core";
 import { getWorkspaceRoot, loadJsonFile, writeGeneratedSidecar } from "./scanner.js";
+import { saveRuntimeCaptureArtifact, saveRuntimeCaptureErrorArtifact } from "./runtime-capture.js";
+import type { RuntimeCaptureArtifact, RuntimeCaptureErrorArtifact } from "./types.js";
 
 const CAPTURE_BRIDGE_FILE = path.join(".scenario", "live-preview", "capture-bridge.js");
 
 export interface CaptureTarget {
   sidecarPath?: string;
   scenarioName?: string;
+  componentId?: string;
+}
+
+export interface RuntimeCaptureSaveResult {
+  ok: boolean;
+  path?: string;
+  failure?: RuntimeCaptureErrorArtifact["failure"];
+  message?: string;
+}
+
+export function normalizeCapturedComponentName(name: string): string {
+  return name
+    .replace(/\bMemo\((.+)\)/g, "$1")
+    .replace(/\bForwardRef\((.+)\)/g, "$1")
+    .replace(/\bwith[A-Z][A-Za-z0-9_]*\((.+)\)/g, "$1")
+    .replace(/\bConnect\((.+)\)/g, "$1")
+    .replace(/[^a-zA-Z0-9]+/g, "")
+    .toLowerCase();
+}
+
+export function matchCapturedComponentName(
+  componentIds: string[],
+  capturedName: string,
+): string | undefined {
+  if (componentIds.includes(capturedName)) return capturedName;
+  const normalizedCaptured = normalizeCapturedComponentName(capturedName);
+  if (!normalizedCaptured) return undefined;
+
+  const normalizedIds = componentIds
+    .map((id) => ({ id, normalized: normalizeCapturedComponentName(id) }))
+    .filter((entry) => entry.normalized.length > 0);
+
+  const exact = normalizedIds.find((entry) => entry.normalized === normalizedCaptured);
+  if (exact) return exact.id;
+
+  const fuzzy = normalizedIds
+    .filter((entry) =>
+      normalizedCaptured.includes(entry.normalized) || entry.normalized.includes(normalizedCaptured),
+    )
+    .sort((a, b) => b.normalized.length - a.normalized.length)[0];
+
+  return fuzzy?.id;
 }
 
 // ---------------------------------------------------------------------------
 // Bridge JS source (plain JS, runs in the browser)
 // ---------------------------------------------------------------------------
 
-function buildCaptureBridgeSource(componentIds: string[]): string {
+export function buildCaptureBridgeSource(componentIds: string[]): string {
   const filterSet = JSON.stringify(componentIds);
 
   return `// scenario-tools runtime capture bridge — auto-generated, do not edit
@@ -23,6 +67,11 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
   "use strict";
 
   var KNOWN = new Set(${filterSet});
+  var NORMALIZED_KNOWN = {};
+  Array.from(KNOWN).forEach(function(name) {
+    var normalized = normalizeName(name);
+    if (normalized && !NORMALIZED_KNOWN[normalized]) NORMALIZED_KNOWN[normalized] = name;
+  });
 
   var PROVIDER_RE = /Provider$|^(Strict|Fragment|Suspense|ErrorBoundary|StrictMode)$/;
   var PROVIDER_NAMES = new Set([
@@ -34,6 +83,34 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
 
   var captured = {};
   var MAX_PER_COMPONENT = 5;
+  var MAX_RUNTIME_NODES = 800;
+
+  function normalizeName(name) {
+    return String(name || "")
+      .replace(/\\bMemo\\((.+)\\)/g, "$1")
+      .replace(/\\bForwardRef\\((.+)\\)/g, "$1")
+      .replace(/\\bwith[A-Z][A-Za-z0-9_]*\\((.+)\\)/g, "$1")
+      .replace(/\\bConnect\\((.+)\\)/g, "$1")
+      .replace(/[^a-zA-Z0-9]+/g, "")
+      .toLowerCase();
+  }
+
+  function resolveKnownName(name) {
+    if (!name) return "";
+    if (KNOWN.has(name)) return name;
+    var normalized = normalizeName(name);
+    if (!normalized) return "";
+    if (NORMALIZED_KNOWN[normalized]) return NORMALIZED_KNOWN[normalized];
+    var keys = Object.keys(NORMALIZED_KNOWN);
+    keys.sort(function(a, b) { return b.length - a.length; });
+    for (var i = 0; i < keys.length; i++) {
+      var candidate = keys[i];
+      if (normalized.indexOf(candidate) !== -1 || candidate.indexOf(normalized) !== -1) {
+        return NORMALIZED_KNOWN[candidate];
+      }
+    }
+    return "";
+  }
 
   function isVisual(name, props) {
     if (!name || typeof name !== "string") return false;
@@ -69,14 +146,25 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
   }
 
   function record(name, props) {
-    if (!KNOWN.has(name)) return;
+    var resolvedName = resolveKnownName(name);
+    if (!resolvedName) return;
     if (!isVisual(name, props)) return;
-    var list = captured[name] || [];
+    var list = captured[resolvedName] || [];
     if (list.length >= MAX_PER_COMPONENT) return;
     var clean = sanitize(props);
     if (Object.keys(clean).length === 0) return;
     list.push({ props: clean, capturedAt: new Date().toISOString() });
-    captured[name] = list;
+    captured[resolvedName] = list;
+  }
+
+  function seedFromPreviewHarness() {
+    try {
+      var seeded = window.__SCENARIO_PREVIEW_PROPS__;
+      if (!seeded || !seeded.componentId || !seeded.props) return;
+      record(String(seeded.componentId), seeded.props);
+    } catch (e) {
+      console.warn("[scenario-capture] preview prop seed error:", e);
+    }
   }
 
   function getComponentName(type, elementType) {
@@ -165,10 +253,334 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
     }
   }
 
+  function inferSemanticKind(el) {
+    var tag = (el.tagName || "").toLowerCase();
+    var role = el.getAttribute("role") || "";
+    if (role === "tablist") return "tablist";
+    if (role === "tab" || tag === "button" && el.getAttribute("aria-selected") != null) return "tab";
+    if (role === "alert" || role === "status") return "alert";
+    if (tag === "input") return "input";
+    if (tag === "textarea") return "textarea";
+    if (tag === "select") return "select";
+    if (tag === "table") return "table";
+    if (tag === "tr") return "row";
+    if (tag === "th") return "header-cell";
+    if (tag === "td") return "cell";
+    if (tag === "svg" || role === "img") return "icon";
+    var cls = ((el.className && String(el.className)) || "").toLowerCase();
+    if (/badge|chip|pill|status/.test(cls)) return "badge";
+    return undefined;
+  }
+
+  function readStyles(style) {
+    return {
+      display: style.display,
+      position: style.position,
+      flexDirection: style.flexDirection,
+      flexWrap: style.flexWrap,
+      justifyContent: style.justifyContent,
+      alignItems: style.alignItems,
+      gridTemplateColumns: style.gridTemplateColumns,
+      gridTemplateRows: style.gridTemplateRows,
+      gap: style.gap,
+      rowGap: style.rowGap,
+      columnGap: style.columnGap,
+      paddingTop: style.paddingTop,
+      paddingRight: style.paddingRight,
+      paddingBottom: style.paddingBottom,
+      paddingLeft: style.paddingLeft,
+      marginTop: style.marginTop,
+      marginRight: style.marginRight,
+      marginBottom: style.marginBottom,
+      marginLeft: style.marginLeft,
+      borderRadius: style.borderRadius,
+      border: style.border,
+      borderTop: style.borderTop,
+      borderRight: style.borderRight,
+      borderBottom: style.borderBottom,
+      borderLeft: style.borderLeft,
+      backgroundColor: style.backgroundColor,
+      color: style.color,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      letterSpacing: style.letterSpacing,
+      fontFamily: style.fontFamily,
+      textAlign: style.textAlign,
+      boxShadow: style.boxShadow,
+      opacity: style.opacity,
+      textDecoration: style.textDecoration,
+      textTransform: style.textTransform,
+      textOverflow: style.textOverflow,
+      whiteSpace: style.whiteSpace,
+      wordBreak: style.wordBreak,
+      fontStyle: style.fontStyle,
+      backgroundImage: style.backgroundImage,
+      backgroundSize: style.backgroundSize,
+      backgroundPosition: style.backgroundPosition,
+      backgroundRepeat: style.backgroundRepeat,
+      borderTopLeftRadius: style.borderTopLeftRadius,
+      borderTopRightRadius: style.borderTopRightRadius,
+      borderBottomLeftRadius: style.borderBottomLeftRadius,
+      borderBottomRightRadius: style.borderBottomRightRadius,
+      overflow: style.overflow,
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      width: style.width,
+      height: style.height,
+      minWidth: style.minWidth,
+      maxWidth: style.maxWidth,
+      minHeight: style.minHeight,
+      maxHeight: style.maxHeight,
+      flexGrow: style.flexGrow,
+      flexShrink: style.flexShrink,
+      flexBasis: style.flexBasis,
+      alignSelf: style.alignSelf,
+      justifySelf: style.justifySelf,
+      gridColumn: style.gridColumn,
+      gridRow: style.gridRow,
+      gridAutoFlow: style.gridAutoFlow,
+      gridAutoColumns: style.gridAutoColumns,
+      filter: style.filter,
+      backdropFilter: style.backdropFilter,
+      mixBlendMode: style.mixBlendMode,
+      transform: style.transform,
+      transformOrigin: style.transformOrigin,
+      transition: style.transition,
+      cursor: style.cursor,
+      pointerEvents: style.pointerEvents,
+      outline: style.outline,
+      outlineOffset: style.outlineOffset,
+      top: style.top,
+      left: style.left,
+      zIndex: style.zIndex,
+      visibility: style.visibility,
+      objectFit: style.objectFit
+    };
+  }
+
+  function visibleText(el) {
+    var text = (el.innerText || el.textContent || "").trim();
+    if (!text) return "";
+    return text.length > 240 ? text.slice(0, 240) : text;
+  }
+
+  function scoreRuntimeRoot(el) {
+    if (!el || !(el instanceof Element)) return -1;
+    var style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return -1;
+    var rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return -1;
+    var area = rect.width * rect.height;
+    var textLen = ((el.innerText || el.textContent || "").trim().length);
+    var interactive = el.querySelectorAll("button, input, textarea, select, [role='tab'], [role='dialog'], table").length;
+    var portalBias = el.matches("[role='dialog'], [aria-modal='true'], [data-radix-portal] *, [data-headlessui-portal] *, [class*='drawer'], [class*='modal']") ? 500000 : 0;
+    return portalBias + area + (interactive * 4000) + (Math.min(textLen, 600) * 20);
+  }
+
+  function pickRuntimeRoots() {
+    var candidates = [];
+    var seen = new Set();
+    var selectors = [
+      "[data-scenario-preview-root='true']",
+      "[role='dialog'][aria-modal='true']",
+      "[role='dialog']",
+      "[aria-modal='true']",
+      "[data-radix-portal] > *",
+      "[data-headlessui-portal] > *",
+      "[class*='drawer']",
+      "[class*='modal']"
+    ];
+    selectors.forEach(function(selector) {
+      document.querySelectorAll(selector).forEach(function(node) {
+        if (node instanceof Element && !seen.has(node)) {
+          seen.add(node);
+          candidates.push(node);
+        }
+      });
+    });
+    var root = document.getElementById("root");
+    if (root && root.firstElementChild && !seen.has(root.firstElementChild)) {
+      seen.add(root.firstElementChild);
+      candidates.push(root.firstElementChild);
+    }
+    if (root && !seen.has(root)) {
+      seen.add(root);
+      candidates.push(root);
+    }
+    if (document.body && !seen.has(document.body)) {
+      seen.add(document.body);
+      candidates.push(document.body);
+    }
+    if (candidates.length === 0) {
+      return { main: document.body || document.documentElement, portals: [] };
+    }
+    candidates.sort(function(a, b) { return scoreRuntimeRoot(b) - scoreRuntimeRoot(a); });
+    var mainRoot = candidates[0];
+
+    // Scan document.body direct children for portal content outside the main root
+    var portalSelectors = "[data-radix-portal], [role='dialog'], [role='alertdialog'], .MuiModal-root, [data-portal]";
+    var portals = [];
+    var portalSeen = new Set();
+    portalSeen.add(mainRoot);
+    if (document.body) {
+      Array.prototype.forEach.call(document.body.children, function(child) {
+        if (!(child instanceof Element)) return;
+        if (portalSeen.has(child)) return;
+        // Check if this child IS the main root or contains/is contained by it
+        if (child.contains(mainRoot) || mainRoot.contains(child)) return;
+        var isPortal = false;
+        try {
+          isPortal = child.matches(portalSelectors) || child.querySelector(portalSelectors) != null;
+        } catch (e) {}
+        if (!isPortal) {
+          // Check for position fixed/absolute as a fallback signal
+          try {
+            var cs = window.getComputedStyle(child);
+            if (cs.position === "fixed" || cs.position === "absolute") isPortal = true;
+          } catch (e) {}
+        }
+        if (isPortal) {
+          portalSeen.add(child);
+          portals.push(child);
+        }
+      });
+    }
+    return { main: mainRoot, portals: portals };
+  }
+
+  function serializeRuntimeNode(el, state) {
+    if (!el || state.count >= MAX_RUNTIME_NODES) return null;
+    if (!(el instanceof Element)) return null;
+    var style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return null;
+    var rect = el.getBoundingClientRect();
+    state.count++;
+    var attrs = {};
+    ["aria-label", "aria-selected", "aria-expanded", "aria-disabled", "placeholder", "src", "alt", "type"].forEach(function(name) {
+      var value = el.getAttribute(name);
+      if (value != null) attrs[name] = value;
+    });
+    var children = [];
+    Array.prototype.forEach.call(el.children || [], function(child) {
+      var mapped = serializeRuntimeNode(child, state);
+      if (mapped) children.push(mapped);
+    });
+    return {
+      id: "runtime-" + state.count,
+      tagName: (el.tagName || "div").toLowerCase(),
+      role: el.getAttribute("role") || undefined,
+      componentName: el.getAttribute("data-component") || undefined,
+      className: typeof el.className === "string" ? el.className : undefined,
+      text: visibleText(el),
+      value: "value" in el && typeof el.value === "string" ? el.value : undefined,
+      placeholder: "placeholder" in el && typeof el.placeholder === "string" ? el.placeholder : undefined,
+      disabled: !!el.disabled,
+      checked: !!el.checked,
+      selected: el.getAttribute("aria-selected") === "true" || !!el.selected,
+      expanded: el.getAttribute("aria-expanded") === "true",
+      hidden: false,
+      attrs: attrs,
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      styles: readStyles(style),
+      semantic: {
+        kind: inferSemanticKind(el),
+        tableRole: ["table","thead","tbody","tr","th","td"].includes((el.tagName || "").toLowerCase()) ? (el.tagName || "").toLowerCase() : undefined
+      },
+      children: children
+    };
+  }
+
+  var MAIN_ROOT_BUDGET = 500;
+  var PORTAL_BUDGET = 150;
+
+  function captureRuntime() {
+    try {
+      seedFromPreviewHarness();
+      var roots = pickRuntimeRoots();
+      if (!roots.main) return null;
+
+      // If the main root has zero dimensions (common for modal/portal components),
+      // look for the actual visible content elsewhere in the DOM
+      var mainRect = roots.main.getBoundingClientRect ? roots.main.getBoundingClientRect() : { width: 0, height: 0 };
+      if (mainRect.width === 0 && mainRect.height === 0) {
+        // Try portal roots first
+        if (roots.portals.length > 0) {
+          var bestPortal = roots.portals[0];
+          for (var pi = 0; pi < roots.portals.length; pi++) {
+            var pr = roots.portals[pi].getBoundingClientRect();
+            if (pr.width > 0 && pr.height > 0) { bestPortal = roots.portals[pi]; break; }
+          }
+          roots.main = bestPortal;
+          roots.portals = [];
+        } else {
+          // Search for any visible dialog/modal in the entire document
+          var dialogCandidates = document.querySelectorAll("[role='dialog'], [aria-modal='true'], [data-radix-portal], [class*='modal'], [class*='drawer']");
+          for (var di = 0; di < dialogCandidates.length; di++) {
+            var dr = dialogCandidates[di].getBoundingClientRect();
+            if (dr.width > 50 && dr.height > 50) {
+              roots.main = dialogCandidates[di];
+              roots.portals = [];
+              break;
+            }
+          }
+        }
+      }
+
+      var mainState = { count: 0 };
+      var savedMax = MAX_RUNTIME_NODES;
+      MAX_RUNTIME_NODES = MAIN_ROOT_BUDGET;
+      var serialized = serializeRuntimeNode(roots.main, mainState);
+      MAX_RUNTIME_NODES = savedMax;
+      if (!serialized) return null;
+
+      var warnings = [];
+      if (mainState.count >= MAIN_ROOT_BUDGET) {
+        warnings.push("Main root capture truncated at node limit.");
+      }
+
+      // Capture portal roots and merge as children of the main root
+      for (var p = 0; p < roots.portals.length; p++) {
+        var portalState = { count: 0 };
+        MAX_RUNTIME_NODES = PORTAL_BUDGET;
+        var portalSerialized = serializeRuntimeNode(roots.portals[p], portalState);
+        MAX_RUNTIME_NODES = savedMax;
+        if (portalSerialized) {
+          portalSerialized.attrs = portalSerialized.attrs || {};
+          portalSerialized.attrs["data-scenario-portal"] = "true";
+          serialized.children.push(portalSerialized);
+          if (portalState.count >= PORTAL_BUDGET) {
+            warnings.push("Portal capture truncated at node limit.");
+          }
+        }
+      }
+
+      // Compute viewport from the actual captured root dimensions if window dimensions are zero
+      var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (vw === 0 && serialized.rect) { vw = Math.round(serialized.rect.width || 0); }
+      if (vh === 0 && serialized.rect) { vh = Math.round(serialized.rect.height || 0); }
+
+      return {
+        generatedAt: new Date().toISOString(),
+        sourceUrl: String(window.location.href || ""),
+        viewport: { width: vw, height: vh },
+        root: serialized,
+        warnings: warnings.length > 0 ? warnings : []
+      };
+    } catch (e) {
+      console.warn("[scenario-capture] runtime capture error:", e);
+      return { generatedAt: new Date().toISOString(), warnings: ["Runtime capture failed."], root: null };
+    }
+  }
+
   var timer = null;
   function scheduleCapture() {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(captureFromDOM, 1500);
+    timer = setTimeout(function() {
+      seedFromPreviewHarness();
+      captureFromDOM();
+    }, 1500);
   }
 
   if (document.readyState === "complete") {
@@ -185,6 +597,7 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
   // Expose for console retrieval (fallback path)
   window.__SCENARIO_CAPTURED_PROPS__ = {
     get: function() { return JSON.parse(JSON.stringify(captured)); },
+    getRuntime: function() { return JSON.parse(JSON.stringify(captureRuntime())); },
     getComponent: function(name) {
       var entries = captured[name];
       return entries ? JSON.parse(JSON.stringify(entries)) : null;
@@ -193,18 +606,56 @@ function buildCaptureBridgeSource(componentIds: string[]): string {
     clear: function() { captured = {}; },
   };
 
+  function waitForSettle(callback) {
+    var lastCount = document.querySelectorAll('*').length;
+    var checks = 0;
+    var interval = setInterval(function() {
+      var currentCount = document.querySelectorAll('*').length;
+      checks++;
+      if (currentCount === lastCount || checks > 10) {
+        clearInterval(interval);
+        callback();
+      }
+      lastCount = currentCount;
+    }, 200);
+  }
+
   // postMessage bridge — parent window (VS Code webview) can request captures
   window.addEventListener("message", function(event) {
-    if (!event.data || event.data.type !== "scenario-capture-request") return;
-    captureFromDOM();
-    var payload = JSON.parse(JSON.stringify(captured));
-    var target = event.source || window.parent;
-    try {
-      target.postMessage({ type: "scenario-capture-response", captured: payload }, "*");
-    } catch (e) {
-      console.warn("[scenario-capture] postMessage reply failed:", e);
+    if (!event.data) return;
+    // Re-announce readiness on ping (handles race where ready signal was missed)
+    if (event.data.type === "scenario-bridge-ping") {
+      try {
+        (window.parent || window).postMessage({ type: "scenario-bridge-ready" }, "*");
+      } catch (e) {}
+      return;
     }
+    if (event.data.type !== "scenario-capture-request") return;
+    var requestId = typeof event.data.requestId === "string" ? event.data.requestId : undefined;
+    waitForSettle(function() {
+      seedFromPreviewHarness();
+      captureFromDOM();
+      var payload = JSON.parse(JSON.stringify(captured));
+      var runtimePayload = captureRuntime();
+      var target = event.source || window.parent;
+      try {
+        target.postMessage({
+          type: "scenario-capture-response",
+          requestId: requestId,
+          captured: payload,
+          runtimeCapture: runtimePayload
+        }, "*");
+      } catch (e) {
+        console.warn("[scenario-capture] postMessage reply failed:", e);
+      }
+    });
   });
+
+  try {
+    (window.parent || window).postMessage({ type: "scenario-bridge-ready" }, "*");
+  } catch (e) {
+    console.warn("[scenario-capture] ready handshake failed:", e);
+  }
 
   console.log("[scenario-capture] bridge loaded, watching " + KNOWN.size + " components");
 })();
@@ -423,6 +874,55 @@ export async function applyCapturedDataFromMessage(
     capturedData,
     target.scenarioName,
   );
+}
+
+export async function saveRuntimeCaptureFromMessage(
+  runtimeCapture: Omit<RuntimeCaptureArtifact, "componentId" | "scenarioName">,
+  target: CaptureTarget,
+  requestId?: string,
+): Promise<RuntimeCaptureSaveResult> {
+  const workspaceRoot = await getWorkspaceRoot();
+  const componentId = target.componentId;
+  const scenarioName = target.scenarioName;
+  const buildFailure = async (
+    failure: RuntimeCaptureErrorArtifact["failure"],
+    message: string,
+  ): Promise<RuntimeCaptureSaveResult> => {
+    if (componentId && scenarioName) {
+      await saveRuntimeCaptureErrorArtifact(workspaceRoot, {
+        generatedAt: new Date().toISOString(),
+        componentId,
+        scenarioName,
+        failure,
+        message,
+        requestId,
+        sourceUrl: runtimeCapture.sourceUrl,
+      });
+    }
+    return { ok: false, failure, message };
+  };
+
+  if (!componentId) {
+    return buildFailure("missing-component", "Runtime capture could not be saved because the component id was missing.");
+  }
+  if (!scenarioName) {
+    return buildFailure("missing-scenario", "Runtime capture could not be saved because the scenario name was missing.");
+  }
+  if (!runtimeCapture.root) {
+    return buildFailure("missing-root", "Runtime capture completed without a serializable DOM root.");
+  }
+
+  try {
+    const outputPath = await saveRuntimeCaptureArtifact(workspaceRoot, {
+      ...runtimeCapture,
+      componentId,
+      scenarioName,
+    } as RuntimeCaptureArtifact);
+    return { ok: true, path: outputPath };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return buildFailure("save-failed", `Runtime capture could not be written: ${message}`);
+  }
 }
 
 async function readCapturedPropsFromFile(

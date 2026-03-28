@@ -1,4 +1,19 @@
 import type { PropSchema } from "scenario-core";
+
+export type ComponentProcessingPhase =
+  | "scanning"
+  | "generating"
+  | "capturing"
+  | "ready"
+  | "partial"
+  | "error";
+
+export interface ComponentProcessingState {
+  phase: ComponentProcessingPhase;
+  message?: string;
+  captureProgress?: { done: number; total: number };
+  error?: string;
+}
 import type { DesignSchemaDocument, UISchemaDocument } from "ui-schema";
 
 export interface ComponentRegistryEntry {
@@ -148,6 +163,20 @@ export interface ComponentCanvasVariant {
   baseSchema?: UISchemaDocument;
   designSchema?: DesignSchemaDocument;
   confidence: "defined" | "partial" | "inferred" | "unknown";
+  schemaSource?: "runtime" | "hybrid" | "extracted" | "source-fallback";
+  fidelityScore?: number;
+  fidelityWarnings?: string[];
+  runtimeState?:
+    | "idle"
+    | "harness-building"
+    | "preview-loading"
+    | "bridge-ready"
+    | "capture-requested"
+    | "capture-saved"
+    | "failed";
+  captureError?: string;
+  lastCaptureAt?: string;
+  runtimeArtifactPath?: string;
   variantLabel?: string;
   variantGroup?: string;
   interactionState?: string;
@@ -168,6 +197,146 @@ export interface TokenCollection {
   tokens: DesignToken[];
   sources: Array<{ type: TokenSource; filePath: string }>;
   scannedAt: string;
+}
+
+export interface RuntimeCaptureNode {
+  id: string;
+  tagName: string;
+  role?: string;
+  componentName?: string;
+  className?: string;
+  text?: string;
+  value?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  checked?: boolean;
+  selected?: boolean;
+  expanded?: boolean;
+  hidden?: boolean;
+  attrs?: Record<string, string>;
+  rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  styles: {
+    display?: string;
+    position?: string;
+    flexDirection?: string;
+    flexWrap?: string;
+    justifyContent?: string;
+    alignItems?: string;
+    gridTemplateColumns?: string;
+    gridTemplateRows?: string;
+    gap?: string;
+    rowGap?: string;
+    columnGap?: string;
+    paddingTop?: string;
+    paddingRight?: string;
+    paddingBottom?: string;
+    paddingLeft?: string;
+    marginTop?: string;
+    marginRight?: string;
+    marginBottom?: string;
+    marginLeft?: string;
+    borderRadius?: string;
+    border?: string;
+    borderTop?: string;
+    borderRight?: string;
+    borderBottom?: string;
+    borderLeft?: string;
+    backgroundColor?: string;
+    color?: string;
+    fontSize?: string;
+    fontWeight?: string;
+    lineHeight?: string;
+    letterSpacing?: string;
+    fontFamily?: string;
+    textAlign?: string;
+    boxShadow?: string;
+    opacity?: string;
+    textDecoration?: string;
+    textTransform?: string;
+    textOverflow?: string;
+    whiteSpace?: string;
+    wordBreak?: string;
+    fontStyle?: string;
+    backgroundImage?: string;
+    backgroundSize?: string;
+    backgroundPosition?: string;
+    backgroundRepeat?: string;
+    borderTopLeftRadius?: string;
+    borderTopRightRadius?: string;
+    borderBottomLeftRadius?: string;
+    borderBottomRightRadius?: string;
+    overflow?: string;
+    overflowX?: string;
+    overflowY?: string;
+    width?: string;
+    height?: string;
+    minWidth?: string;
+    maxWidth?: string;
+    minHeight?: string;
+    maxHeight?: string;
+    flexGrow?: string;
+    flexShrink?: string;
+    flexBasis?: string;
+    alignSelf?: string;
+    justifySelf?: string;
+    gridColumn?: string;
+    gridRow?: string;
+    gridAutoFlow?: string;
+    gridAutoColumns?: string;
+    filter?: string;
+    backdropFilter?: string;
+    mixBlendMode?: string;
+    transform?: string;
+    transformOrigin?: string;
+    transition?: string;
+    cursor?: string;
+    pointerEvents?: string;
+    outline?: string;
+    outlineOffset?: string;
+    top?: string;
+    left?: string;
+    zIndex?: string;
+    visibility?: string;
+    objectFit?: string;
+  };
+  semantic?: {
+    kind?: "tab" | "tablist" | "badge" | "alert" | "table" | "row" | "cell" | "header-cell" | "input" | "textarea" | "select" | "icon" | "button";
+    tableRole?: "table" | "thead" | "tbody" | "tr" | "th" | "td";
+  };
+  children: RuntimeCaptureNode[];
+}
+
+export interface RuntimeCaptureArtifact {
+  generatedAt: string;
+  componentId: string;
+  scenarioName: string;
+  sourceUrl?: string;
+  viewport?: { width: number; height: number };
+  root: RuntimeCaptureNode;
+  warnings?: string[];
+}
+
+export interface RuntimeCaptureErrorArtifact {
+  generatedAt: string;
+  componentId: string;
+  scenarioName: string;
+  failure:
+    | "missing-component"
+    | "missing-scenario"
+    | "missing-root"
+    | "bridge-not-ready"
+    | "capture-timeout"
+    | "save-failed"
+    | "preview-load-failed"
+    | "bridge-error";
+  message: string;
+  requestId?: string;
+  sourceUrl?: string;
 }
 
 export type ReliabilityStatus = "pass" | "partial" | "fail" | "blocked";

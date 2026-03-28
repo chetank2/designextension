@@ -221,6 +221,7 @@ export function assessRendererReliability(schema: UISchemaDocument): {
   const reasons: string[] = [];
   const structuredReasons: ReliabilityReason[] = [];
   const notes: string[] = [];
+  const fidelityWarnings = schema.meta?.fidelityWarnings ?? [];
   let simpleGridOrWrap = 0;
   let advancedLayout = 0;
   let unsupportedEffects = 0;
@@ -281,6 +282,34 @@ export function assessRendererReliability(schema: UISchemaDocument): {
     });
   }
 
+  if (schema.meta?.schemaSource === "source-fallback") {
+    notes.push("Renderer is using source-fallback schema instead of runtime capture.");
+  }
+
+  if (schema.meta?.schemaSource === "hybrid") {
+    reasons.push("Renderer is using hybrid runtime/source schema due to incomplete runtime capture.");
+    structuredReasons.push({
+      message: "Renderer is using hybrid runtime/source schema due to incomplete runtime capture.",
+      severity: "degradation",
+      suggestion: "Capture the screen from a live preview with stable data and fully rendered design-system components.",
+      category: "renderer",
+    });
+  }
+
+  if (typeof schema.meta?.fidelityScore === "number" && schema.meta.fidelityScore < 70) {
+    reasons.push(`Runtime fidelity score is ${schema.meta.fidelityScore}, below the design-surface threshold.`);
+    structuredReasons.push({
+      message: `Runtime fidelity score is ${schema.meta.fidelityScore}, below the design-surface threshold.`,
+      severity: "degradation",
+      suggestion: "Re-capture the screen and verify visible text, styles, and expanded design-system components are present.",
+      category: "renderer",
+    });
+  }
+
+  fidelityWarnings.forEach((warning) => {
+    notes.push(`Fidelity: ${warning}`);
+  });
+
   if (reasons.length === 0) {
     return {
       status: "pass",
@@ -290,7 +319,11 @@ export function assessRendererReliability(schema: UISchemaDocument): {
     };
   }
 
-  const severe = reasons.some((reason) => reason.includes("advanced grid/wrap"));
+  const severe = reasons.some((reason) =>
+    reason.includes("advanced grid/wrap") ||
+    reason.includes("hybrid runtime/source schema") ||
+    reason.includes("below the design-surface threshold"),
+  );
   return {
     status: severe ? "partial" : "pass",
     reasons: severe ? reasons : [],
