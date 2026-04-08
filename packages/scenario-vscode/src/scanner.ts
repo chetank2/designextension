@@ -183,6 +183,102 @@ export async function scanWorkspaceComponents(): Promise<ComponentRegistryFile> 
   };
 }
 
+/**
+ * Targeted incremental scan: re-parse only the given changed files,
+ * then merge results into the existing registry.
+ *
+ * - Changed files are re-read via sourceCache and re-parsed
+ * - Deleted files (stat fails) have their components removed
+ * - Unaffected components are preserved from existingRegistry
+ * - New components discovered in changed files are added
+ */
+export async function scanChangedFiles(
+  changedAbsolutePaths: string[],
+  existingRegistry: ComponentRegistryFile,
+): Promise<ComponentRegistryFile> {
+  if (changedAbsolutePaths.length === 0) {
+    return existingRegistry;
+  }
+
+  markStart("scanChangedFiles");
+  const workspaceRoot = existingRegistry.workspaceRoot;
+
+  // Normalize changed paths for comparison
+  const changedRelative = new Set<string>();
+  for (const abs of changedAbsolutePaths) {
+    changedRelative.add(path.relative(workspaceRoot, abs));
+  }
+
+  // Create type checker for re-parsing
+  let typeChecker: ProjectTypeChecker | undefined;
+  try {
+    typeChecker = createProjectTypeChecker(workspaceRoot);
+  } catch {
+    // Fall back to AST-only parsing
+  }
+
+  // Preserve components from unchanged files
+  const preserved = existingRegistry.components.filter(
+    (entry) => !changedRelative.has(entry.filePath),
+  );
+
+  // Re-parse changed files
+  const freshComponents: ComponentRegistryEntry[] = [];
+  for (const absolutePath of changedAbsolutePaths) {
+    const relativePath = path.relative(workspaceRoot, absolutePath);
+
+    // Check if file still exists
+    let fileMtime: number;
+    try {
+      const fileStat = await stat(absolutePath);
+      fileMtime = fileStat.mtimeMs;
+    } catch {
+      // File deleted — its components are already excluded from preserved
+      sourceCache.invalidate(absolutePath);
+      parseCache.invalidate(absolutePath);
+      continue;
+    }
+
+    // Invalidate caches for this file so we get fresh data
+    sourceCache.invalidate(absolutePath);
+    parseCache.invalidate(absolutePath);
+
+    let sourceText: string;
+    try {
+      sourceText = await sourceCache.getSource(absolutePath);
+    } catch {
+      continue;
+    }
+
+    const parsed = parseComponentFile(absolutePath, sourceText, typeChecker).map(
+      (entry) => ({ ...entry, filePath: relativePath }),
+    );
+
+    for (const entry of parsed) {
+      if (entry.exportName[0] && entry.exportName[0] === entry.exportName[0].toUpperCase()) {
+        freshComponents.push(entry);
+      }
+    }
+  }
+
+  const components = [...preserved, ...freshComponents].sort(
+    (left, right) => left.componentId.localeCompare(right.componentId),
+  );
+
+  const scanTiming = markEnd("scanChangedFiles");
+  if (scanTiming) {
+    console.log(
+      `[scenario-perf] ${scanTiming.label}: ${scanTiming.durationMs}ms (changed: ${changedAbsolutePaths.length}, preserved: ${preserved.length}, fresh: ${freshComponents.length})`,
+    );
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    workspaceRoot,
+    components,
+  };
+}
+
 export async function writeScenarioArtifact(
   workspaceRoot: string,
   fileName: string,
