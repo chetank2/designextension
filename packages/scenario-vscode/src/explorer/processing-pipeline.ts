@@ -25,6 +25,7 @@ import { detectRuntime } from "../adapters/runtime/index.js";
 import type { RuntimeAdapter } from "../adapters/runtime/types.js";
 import { scanStorybookStories, mapStoriesToSidecar } from "../storybook/index.js";
 import { classifyRegistryEntry, isProviderOrWrapper } from "./classification.js";
+import { runStages, type PipelineStage } from "./pipeline-dag.js";
 import {
   fileExists,
   getSchemaCacheEntry,
@@ -160,104 +161,147 @@ export class ProcessingPipeline {
     this.componentStates.clear();
     this._registry = undefined;
 
-    // ── Phase 1: Scan workspace ──────────────────────────────────────────
     this._globalPhase = "scanning";
     this.firePhaseChange("scanning");
 
-    let registry: ComponentRegistryFile;
-    try {
-      registry = await scanWorkspaceComponents();
-    } catch (err) {
-      this._globalPhase = "ready";
-      this.firePhaseChange("ready");
-      this._onProgress.fire({ type: "complete", summary: this.getSummary() });
-      throw err;
-    }
-
-    if (this._cancelled) {
-      return this.buildEmptyRegistry(registry.workspaceRoot);
-    }
-
-    await writeRegistryArtifact(registry);
-    await writeSuggestionsArtifact(generateScenarioSuggestions(registry));
-
-    // Detect runtime adapter
-    try {
-      this._detectedRuntime = await detectRuntime(registry.workspaceRoot);
-    } catch {
-      this._detectedRuntime = undefined;
-    }
-
-    // Mark every discovered component as "scanning" initially
-    for (const entry of registry.components) {
-      this.componentStates.set(entry.componentId, {
-        phase: "scanning",
-        message: "Discovered",
-      });
-    }
-
-    // ── Phase 2: Process each component ──────────────────────────────────
-    this._globalPhase = "processing";
-    this.firePhaseChange("processing");
-
+    // Shared state populated by stages
+    let registry!: ComponentRegistryFile;
     const modulesById = new Map<string, UIModuleEntry>();
 
-    // Process components in parallel batches for performance
-    const BATCH_SIZE = 8;
-    for (let i = 0; i < registry.components.length; i += BATCH_SIZE) {
-      if (this._cancelled) break;
-      const batch = registry.components.slice(i, i + BATCH_SIZE);
-      await Promise.all(
-        batch.map(async (entry) => {
-          if (this._cancelled) return;
-          try {
-            await this.processComponent(entry, registry, modulesById);
-          } catch (err) {
-            this.setComponentState(entry.componentId, {
-              phase: "error",
-              error: err instanceof Error ? err.message : String(err),
+    const stages: PipelineStage[] = [
+      {
+        name: "scan",
+        deps: [],
+        blocking: true,
+        run: async () => {
+          registry = await scanWorkspaceComponents();
+          for (const entry of registry.components) {
+            this.componentStates.set(entry.componentId, {
+              phase: "scanning",
+              message: "Discovered",
             });
           }
-        }),
-      );
+        },
+      },
+      {
+        name: "write-registry",
+        deps: ["scan"],
+        blocking: true,
+        run: async () => {
+          await writeRegistryArtifact(registry);
+        },
+      },
+      {
+        name: "write-suggestions",
+        deps: ["scan"],
+        blocking: false,
+        run: async () => {
+          await writeSuggestionsArtifact(generateScenarioSuggestions(registry));
+        },
+      },
+      {
+        name: "detect-runtime",
+        deps: ["scan"],
+        blocking: false,
+        run: async () => {
+          try {
+            this._detectedRuntime = await detectRuntime(registry.workspaceRoot);
+          } catch {
+            this._detectedRuntime = undefined;
+          }
+        },
+      },
+      {
+        name: "process-components",
+        deps: ["write-registry"],
+        blocking: true,
+        run: async () => {
+          this._globalPhase = "processing";
+          this.firePhaseChange("processing");
+
+          const BATCH_SIZE = 8;
+          for (let i = 0; i < registry.components.length; i += BATCH_SIZE) {
+            if (this._cancelled) break;
+            const batch = registry.components.slice(i, i + BATCH_SIZE);
+            await Promise.all(
+              batch.map(async (entry) => {
+                if (this._cancelled) return;
+                try {
+                  await this.processComponent(entry, registry, modulesById);
+                } catch (err) {
+                  this.setComponentState(entry.componentId, {
+                    phase: "error",
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              }),
+            );
+          }
+        },
+      },
+      {
+        name: "enrich-storybook",
+        deps: ["process-components"],
+        blocking: true,
+        run: async () => {
+          await this.enrichWithStorybook(registry, modulesById);
+        },
+      },
+      {
+        name: "build-preview-registry",
+        deps: ["enrich-storybook"],
+        blocking: true,
+        run: async () => {
+          const previewRegistry: PreviewRegistryFile = {
+            generatedAt: new Date().toISOString(),
+            workspaceRoot: registry.workspaceRoot,
+            modules: Array.from(modulesById.values())
+              .map((mod) => ({
+                ...mod,
+                components: mod.components.sort((left, right) =>
+                  left.componentId.localeCompare(right.componentId),
+                ),
+              }))
+              .sort((left, right) => left.moduleLabel.localeCompare(right.moduleLabel)),
+          };
+          await writePreviewRegistryArtifact(previewRegistry);
+          this._registry = previewRegistry;
+        },
+      },
+      {
+        name: "clean-stale-artifacts",
+        deps: ["build-preview-registry"],
+        blocking: false,
+        run: async () => {
+          await cleanStaleArtifacts(registry.workspaceRoot, registry);
+        },
+      },
+      {
+        name: "warm-recent-schemas",
+        deps: ["build-preview-registry"],
+        blocking: false,
+        run: async () => {
+          await warmRecentSchemas(registry.workspaceRoot);
+        },
+      },
+    ];
+
+    const result = await runStages(stages, () => this._cancelled);
+
+    // Log stage timings
+    for (const [name, ms] of result.timings) {
+      console.log(`[scenario-perf] stage ${name}: ${ms}ms`);
     }
 
-    // ── Storybook enrichment pass ────────────────────────────────────────
-    if (!this._cancelled) {
-      try {
-        await this.enrichWithStorybook(registry, modulesById);
-      } catch {
-        // Storybook scan failed entirely — continue without enrichment
-      }
+    if (result.failed.length > 0) {
+      console.warn(`[scenario-pipeline] failed stages: ${result.failed.join(", ")}`);
     }
 
-    // ── Phase 3: Build final registry ────────────────────────────────────
-    const previewRegistry: PreviewRegistryFile = {
-      generatedAt: new Date().toISOString(),
-      workspaceRoot: registry.workspaceRoot,
-      modules: Array.from(modulesById.values())
-        .map((mod) => ({
-          ...mod,
-          components: mod.components.sort((left, right) =>
-            left.componentId.localeCompare(right.componentId),
-          ),
-        }))
-        .sort((left, right) => left.moduleLabel.localeCompare(right.moduleLabel)),
-    };
-
-    await writePreviewRegistryArtifact(previewRegistry);
-    this._registry = previewRegistry;
-
-    // Background tasks
-    cleanStaleArtifacts(registry.workspaceRoot, registry).catch(() => {});
-    warmRecentSchemas(registry.workspaceRoot).catch(() => {});
-
-    // ── Complete ─────────────────────────────────────────────────────────
     this._globalPhase = "ready";
     this.firePhaseChange("ready");
     this.fireImmediate({ type: "complete", summary: this.getSummary() });
 
-    return previewRegistry;
+    return this._registry ?? this.buildEmptyRegistry(registry?.workspaceRoot ?? "");
   }
 
   /**
