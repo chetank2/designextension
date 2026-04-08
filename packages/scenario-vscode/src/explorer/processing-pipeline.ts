@@ -259,6 +259,130 @@ export class ProcessingPipeline {
     return previewRegistry;
   }
 
+  /**
+   * Incremental refresh: only re-process components affected by the given
+   * changed files. Falls back to full run() if no prior registry exists.
+   */
+  async incrementalRun(changedFiles: string[]): Promise<PreviewRegistryFile> {
+    // If we have no prior registry, fall back to full run
+    if (!this._registry || this._registry.modules.length === 0) {
+      return this.run();
+    }
+
+    if (changedFiles.length === 0) {
+      return this._registry;
+    }
+
+    this._cancelled = false;
+    this._globalPhase = "processing";
+    this.firePhaseChange("processing");
+
+    // Determine which components are affected by the changed files
+    const affectedComponentIds = new Set<string>();
+    const normalizedChanges = changedFiles.map((f) => f.replace(/\\/g, "/"));
+
+    for (const mod of this._registry.modules) {
+      for (const comp of mod.components) {
+        const compPath = comp.filePath.replace(/\\/g, "/");
+        const sidecarPath = comp.sidecarPath.replace(/\\/g, "/");
+
+        for (const changed of normalizedChanges) {
+          if (changed.endsWith(compPath) || changed === sidecarPath) {
+            affectedComponentIds.add(comp.componentId);
+            break;
+          }
+        }
+      }
+    }
+
+    if (affectedComponentIds.size === 0) {
+      // No known components affected — could be a new file; do full run
+      return this.run();
+    }
+
+    // Re-scan workspace (uses SourceCache — cached files are fast, only changed files re-read)
+    let registry: ComponentRegistryFile;
+    try {
+      registry = await scanWorkspaceComponents();
+    } catch (err) {
+      this._globalPhase = "ready";
+      this.firePhaseChange("ready");
+      throw err;
+    }
+
+    if (this._cancelled) {
+      return this._registry;
+    }
+
+    await writeRegistryArtifact(registry);
+
+    // Rebuild only affected components; preserve existing module entries for the rest
+    const modulesById = new Map<string, UIModuleEntry>();
+
+    // Copy existing modules, excluding affected components
+    for (const mod of this._registry.modules) {
+      const cloned: UIModuleEntry = {
+        ...mod,
+        components: mod.components
+          .filter((c) => !affectedComponentIds.has(c.componentId))
+          .map((c) => ({ ...c })),
+      };
+      if (cloned.components.length > 0) {
+        modulesById.set(cloned.moduleId, cloned);
+      }
+    }
+
+    // Re-process only affected components
+    const affectedEntries = registry.components.filter((e) =>
+      affectedComponentIds.has(e.componentId),
+    );
+
+    const BATCH_SIZE = 8;
+    for (let i = 0; i < affectedEntries.length; i += BATCH_SIZE) {
+      if (this._cancelled) break;
+      const batch = affectedEntries.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (entry) => {
+          if (this._cancelled) return;
+          try {
+            await this.processComponent(entry, registry, modulesById);
+          } catch (err) {
+            this.setComponentState(entry.componentId, {
+              phase: "error",
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }),
+      );
+    }
+
+    // Build final registry
+    const previewRegistry: PreviewRegistryFile = {
+      generatedAt: new Date().toISOString(),
+      workspaceRoot: registry.workspaceRoot,
+      modules: Array.from(modulesById.values())
+        .map((mod) => ({
+          ...mod,
+          components: mod.components.sort((left, right) =>
+            left.componentId.localeCompare(right.componentId),
+          ),
+        }))
+        .sort((left, right) => left.moduleLabel.localeCompare(right.moduleLabel)),
+    };
+
+    await writePreviewRegistryArtifact(previewRegistry);
+    this._registry = previewRegistry;
+
+    // Background tasks
+    cleanStaleArtifacts(registry.workspaceRoot, registry).catch(() => {});
+
+    this._globalPhase = "ready";
+    this.firePhaseChange("ready");
+    this.fireImmediate({ type: "complete", summary: this.getSummary() });
+
+    return previewRegistry;
+  }
+
   // -- Per-component processing ---------------------------------------------
 
   private async processComponent(

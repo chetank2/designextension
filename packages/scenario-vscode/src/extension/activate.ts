@@ -13,6 +13,7 @@ import {
   disposeFileWatchers,
   markComponentViewed,
   setLatestRegistry,
+  drainPendingChangedFiles,
 } from "../explorer.js";
 import { ProcessingPipeline } from "../explorer/processing-pipeline.js";
 import { openIsolatedPreview } from "../isolated-preview.js";
@@ -55,6 +56,23 @@ async function runPipeline(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(`Scenario explorer refresh failed: ${message}`);
+  }
+}
+
+async function runIncrementalPipeline(
+  pipeline: ProcessingPipeline,
+  provider: ScenarioExplorerProvider,
+  changedFiles: string[],
+) {
+  try {
+    const registry = await pipeline.incrementalRun(changedFiles);
+    setCachedRegistry(registry);
+    setLatestRegistry(registry);
+    provider.setRegistry(registry);
+  } catch (err) {
+    console.error("[scenario] incremental pipeline error:", err);
+    // Fall back to full run on error
+    void runPipeline(pipeline, provider);
   }
 }
 
@@ -229,11 +247,17 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
-  // Wire file watchers to cancel and re-run the pipeline
+  // Wire file watchers to use incremental refresh when possible
   initFileWatchers(() => {
+    const changedFiles = drainPendingChangedFiles();
     pipeline.cancel();
     provider.clearProcessingStates();
-    void runPipeline(pipeline, provider);
+
+    if (changedFiles.length > 0 && pipeline.registry) {
+      void runIncrementalPipeline(pipeline, provider, changedFiles);
+    } else {
+      void runPipeline(pipeline, provider);
+    }
   });
 
   const tokenWatchPatterns = [
