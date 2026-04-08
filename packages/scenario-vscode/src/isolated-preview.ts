@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ComponentScenarioFile } from "scenario-core";
+import { sourceCache } from "./source-cache.js";
 import { classifyProp, inferPropValueFromSource, inferPropWithMetadata } from "./mock-inference.js";
 import type { PropCategory } from "./mock-inference.js";
 import {
@@ -258,7 +258,7 @@ export async function openIsolatedPreview(
 
   const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPath);
   const componentPath = path.resolve(workspaceRoot, sidecar.filePath);
-  const componentSource = await readFile(componentPath, "utf8").catch(() => "");
+  const componentSource = await sourceCache.getSource(componentPath).catch(() => "");
   const previewAssessment = assessPreviewInput(sidecar, scenarioName, componentSource);
   if (previewAssessment.status !== "ok") {
     const panel = vscode.window.createWebviewPanel(

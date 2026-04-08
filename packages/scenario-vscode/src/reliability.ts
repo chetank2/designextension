@@ -1,4 +1,5 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { sourceCache } from "./source-cache.js";
 import path from "node:path";
 import type { ComponentScenarioFile } from "scenario-core";
 import { normalizeSchema } from "ui-schema";
@@ -659,7 +660,7 @@ export async function auditWorkspaceReliability(
     }
 
     const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPath);
-    const sourceText = await readFile(sourceComponentPath, "utf8").catch(() => "");
+    const sourceText = await sourceCache.getSource(sourceComponentPath).catch(() => "");
     const scenarioNames = selectReliabilityScenarios(sidecar);
 
     for (const scenarioName of scenarioNames) {

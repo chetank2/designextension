@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { sourceCache } from "./source-cache.js";
 import path from "node:path";
 import type { ComponentScenarioFile, PropSchemaField } from "scenario-core";
 import { captureBridgeScriptTag, writeCaptureBridge } from "./capture-bridge.js";
@@ -1099,7 +1100,7 @@ export async function generateIsolatedPreviewHarness(input: {
 }): Promise<string> {
   const sidecar = await loadJsonFile<ComponentScenarioFile>(input.sidecarPath);
   const componentPath = path.resolve(input.workspaceRoot, sidecar.filePath);
-  const componentSource = await readFile(componentPath, "utf8");
+  const componentSource = await sourceCache.getSource(componentPath);
   const importMode = inferImportMode(componentSource, sidecar.componentId);
 
   const mainPath = path.join(input.workspaceRoot, "src", "main.tsx");
