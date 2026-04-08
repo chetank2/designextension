@@ -16,6 +16,7 @@ import { inferPropValueFromSource } from "../mock-inference.js";
 import {
   loadJsonFile,
   scanWorkspaceComponents,
+  scanChangedFiles,
   writeGeneratedSidecar,
   writePreviewRegistryArtifact,
   writeRegistryArtifact,
@@ -117,6 +118,9 @@ export class ProcessingPipeline {
   /** The final registry produced by the last successful run. */
   private _registry: PreviewRegistryFile | undefined;
 
+  /** The component registry from the last full scan (needed for incremental merges). */
+  private _componentRegistry: ComponentRegistryFile | null = null;
+
   /** The detected runtime adapter (set during scanning). */
   private _detectedRuntime: RuntimeAdapter | undefined;
 
@@ -183,6 +187,7 @@ export class ProcessingPipeline {
               message: "Discovered",
             });
           }
+          this._componentRegistry = registry;
         },
       },
       {
@@ -316,7 +321,7 @@ export class ProcessingPipeline {
    */
   async incrementalRun(changedFiles: string[]): Promise<PreviewRegistryFile> {
     // If we have no prior registry, fall back to full run
-    if (!this._registry || this._registry.modules.length === 0) {
+    if (!this._registry || this._registry.modules.length === 0 || !this._componentRegistry) {
       return this.run();
     }
 
@@ -351,15 +356,16 @@ export class ProcessingPipeline {
       return this.run();
     }
 
-    // Re-scan workspace (uses SourceCache — cached files are fast, only changed files re-read)
+    // Targeted re-parse: only changed files are re-read and re-parsed.
     let registry: ComponentRegistryFile;
     try {
-      registry = await scanWorkspaceComponents();
+      registry = await scanChangedFiles(changedFiles, this._componentRegistry);
     } catch (err) {
       this._globalPhase = "ready";
       this.firePhaseChange("ready");
       throw err;
     }
+    this._componentRegistry = registry;
 
     if (this._cancelled) {
       return this._registry;
