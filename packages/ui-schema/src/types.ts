@@ -30,6 +30,10 @@ export interface UISchemaDocument {
     fidelityScore?: number;
     fidelityWarnings?: string[];
     warnings?: string[];
+    /** Hash of the propSchema used when generating this schema. */
+    propSchemaHash?: string;
+    /** True if propSchemaHash doesn't match the current registry schema. */
+    propSchemaStale?: boolean;
   };
 }
 
@@ -50,6 +54,10 @@ export interface UIBaseNode {
     component?: string;
     elementHint?: string;
     schemaSource?: "runtime" | "hybrid" | "extracted" | "source-fallback";
+    /** Confidence level of the data that produced this node's content. */
+    dataConfidence?: "explicit" | "captured" | "inferred" | "stubbed";
+    /** Human-readable explanation of why this value was chosen. */
+    inferenceReason?: string;
     runtimeTag?: string;
     runtimeRole?: string;
     textSource?: "runtime" | "inferred" | "placeholder";
