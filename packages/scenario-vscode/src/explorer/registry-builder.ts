@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { sourceCache } from "../source-cache.js";
 import path from "node:path";
 import type { ComponentScenario, ComponentScenarioFile } from "scenario-core";
 import type {
@@ -195,7 +196,7 @@ export async function incrementalRefresh(
 
     const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPath);
     const componentPath = path.join(registry.workspaceRoot, sidecar.filePath);
-    const componentSource = await readFile(componentPath, "utf8").catch(() => "");
+    const componentSource = await sourceCache.getSource(componentPath).catch(() => "");
 
     const previewStates: PreviewStateEntry[] = [];
     for (const scenario of sidecar.scenarios) {
@@ -333,7 +334,7 @@ export async function buildWorkspaceArtifacts(): Promise<PreviewRegistryFile> {
 
     const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPath);
     const componentPath = path.join(registry.workspaceRoot, sidecar.filePath);
-    const componentSource = await readFile(componentPath, "utf8").catch(() => "");
+    const componentSource = await sourceCache.getSource(componentPath).catch(() => "");
 
     let sidecarDirty = false;
     for (const scenario of sidecar.scenarios) {
