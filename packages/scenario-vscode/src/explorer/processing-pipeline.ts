@@ -64,6 +64,8 @@ export interface PipelineProgressEvent {
   componentId?: string;
   state?: ComponentProcessingState;
   summary?: { total: number; ready: number; partial: number; error: number };
+  /** Per-stage timing in ms, available on "complete" events. */
+  stageTimings?: Record<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +301,11 @@ export class ProcessingPipeline {
 
     this._globalPhase = "ready";
     this.firePhaseChange("ready");
-    this.fireImmediate({ type: "complete", summary: this.getSummary() });
+    this.fireImmediate({
+      type: "complete",
+      summary: this.getSummary(),
+      stageTimings: Object.fromEntries(result.timings),
+    });
 
     return this._registry ?? this.buildEmptyRegistry(registry?.workspaceRoot ?? "");
   }
