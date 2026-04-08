@@ -46,6 +46,8 @@ interface ExtractContext {
   importMap: Map<string, { localName: string; importedName: string; moduleSpecifier: string }>;
   /** Resolved icon SVGs cached during extraction (keyed by tagName) */
   iconCache: Map<string, IconResolution | null>;
+  /** Set of prop names whose values were inferred (not explicitly provided). */
+  inferredProps: Set<string>;
 }
 
 type AttributeMap = Record<string, unknown>;
@@ -2903,6 +2905,7 @@ export async function generateRenderSchemaFromSidecar(
     ...scenario.conditions,
     ...scenario.props,
   };
+  const inferredProps = new Set<string>();
   if (input.inferPropValue) {
     for (const [propName, field] of Object.entries(sidecar.propSchema ?? {})) {
       if (propName in propsContext) {
@@ -2911,6 +2914,7 @@ export async function generateRenderSchemaFromSidecar(
       const inferredValue = input.inferPropValue(sourceText, propName, field);
       if (inferredValue !== undefined) {
         propsContext[propName] = inferredValue;
+        inferredProps.add(propName);
       }
     }
   }
@@ -2934,6 +2938,7 @@ export async function generateRenderSchemaFromSidecar(
     componentDir,
     importMap,
     iconCache: new Map(),
+    inferredProps,
   };
   augmentBindingContextFromBody(declaration, context);
 
@@ -2955,6 +2960,7 @@ export async function generateRenderSchemaFromSidecar(
       extractedAt: new Date().toISOString(),
       schemaSource: "extracted",
       propSchemaHash: sidecar.propSchemaHash,
+      inferredProps: inferredProps.size > 0 ? [...inferredProps] : undefined,
       warnings: context.warnings.length > 0 ? context.warnings : undefined,
     },
   };
