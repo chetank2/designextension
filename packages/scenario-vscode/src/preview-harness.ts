@@ -612,6 +612,55 @@ function resolveImportSpecifier(input: {
   return posixPath.startsWith(".") ? posixPath : `./${posixPath}`;
 }
 
+function computeDataConfidence(
+  sidecar: ComponentScenarioFile,
+  scenarioName: string,
+  sourceText: string,
+): "explicit" | "inferred" | "stubbed" {
+  const scenario = sidecar.scenarios.find((candidate) => candidate.scenarioName === scenarioName);
+  if (!scenario) return "stubbed";
+
+  const merged = sanitizeSidecarProps(
+    { ...scenario.conditions, ...scenario.props },
+    sidecar.propSchema,
+  );
+  const mockData = scenario.mockData ?? {};
+
+  let hasInferred = false;
+  let hasStubbed = false;
+
+  for (const [propName, field] of Object.entries(sidecar.propSchema)) {
+    const category = classifyProp(propName, field);
+
+    if (category === "callback" || category === "node") {
+      // These are always either provided or stubbed/null — check if explicitly provided
+      if (propName in merged) continue;
+      hasStubbed = true;
+      continue;
+    }
+
+    if (propName in merged || propName in mockData) {
+      // Explicitly provided
+      continue;
+    }
+
+    if (field.type === "object" || field.type === "unknown") {
+      const inferredValue = inferPropValueFromSource(sourceText, propName, field);
+      if (inferredValue !== undefined) {
+        hasInferred = true;
+        continue;
+      }
+    }
+
+    // Falls through to safeScenarioValue — stubbed
+    hasStubbed = true;
+  }
+
+  if (hasStubbed) return "stubbed";
+  if (hasInferred) return "inferred";
+  return "explicit";
+}
+
 export function buildPreviewDataSource(input: {
   componentImportPath: string;
   componentId: string;
@@ -658,6 +707,7 @@ export const previewMeta = {
   componentId: ${JSON.stringify(input.sidecar.componentId)},
   scenarioName: ${JSON.stringify(input.scenarioName)},
   sourceFile: ${JSON.stringify(input.sidecar.filePath)},
+  dataConfidence: ${JSON.stringify(computeDataConfidence(input.sidecar, input.scenarioName, input.sourceText))},
 };
 
 function applyPreviewVisibilityOverrides(value) {
@@ -818,6 +868,38 @@ type PreviewRootState = {
   error?: string;
 };
 
+function classifyRuntimeError(errorText: string): {
+  label: string;
+  hint: string;
+  isComponentError: boolean;
+} {
+  // Check if the error stack references files outside the preview shell
+  const stackLines = errorText.split("\\n");
+  const sourcePattern = /at\\s+\\S+\\s+\\(?(https?:\\/\\/[^)]+)/;
+  const externalSources = stackLines
+    .map((line) => sourcePattern.exec(line))
+    .filter(Boolean)
+    .filter((match) => !match![1].includes("scenario-preview") && !match![1].includes("preview-harness"));
+
+  if (externalSources.length > 0) {
+    // Extract the project path from the first external source
+    const url = externalSources[0]![1];
+    const pathMatch = /\\/src\\/(.+?)(?::\\d+)?$/.exec(url);
+    const sourcePath = pathMatch ? pathMatch[1] : url;
+    return {
+      label: "Component error",
+      hint: "This error originates from the component source code, not from the preview shell. Source: " + sourcePath,
+      isComponentError: true,
+    };
+  }
+
+  return {
+    label: "Preview shell error",
+    hint: "This error originates from the preview shell itself.",
+    isComponentError: false,
+  };
+}
+
 class PreviewErrorBoundary extends React.Component<
   React.PropsWithChildren,
   PreviewRootState
@@ -835,6 +917,7 @@ class PreviewErrorBoundary extends React.Component<
 
   render() {
     if (this.state.error) {
+      const errorInfo = classifyRuntimeError(this.state.error);
       return (
         <div style={{
           maxWidth: "960px",
@@ -846,20 +929,34 @@ class PreviewErrorBoundary extends React.Component<
           boxShadow: "0 20px 48px rgba(15, 23, 42, 0.12)",
           color: "#0f172a",
         }}>
-          <div style={{
-            display: "inline-flex",
-            padding: "6px 10px",
-            borderRadius: "999px",
-            background: "rgba(239, 68, 68, 0.1)",
-            color: "#b91c1c",
-            fontWeight: 700,
-            marginBottom: "16px",
-          }}>
-            Preview runtime error
+          <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
+            <div style={{
+              display: "inline-flex",
+              padding: "6px 10px",
+              borderRadius: "999px",
+              background: "rgba(239, 68, 68, 0.1)",
+              color: "#b91c1c",
+              fontWeight: 700,
+            }}>
+              Preview runtime error
+            </div>
+            <div style={{
+              display: "inline-flex",
+              padding: "6px 10px",
+              borderRadius: "999px",
+              background: errorInfo.isComponentError ? "rgba(245, 158, 11, 0.1)" : "rgba(239, 68, 68, 0.1)",
+              color: errorInfo.isComponentError ? "#92400e" : "#b91c1c",
+              fontWeight: 700,
+            }}>
+              {errorInfo.label}
+            </div>
           </div>
           <h1 style={{ margin: "0 0 8px", fontSize: "28px" }}>{previewMeta.componentId}</h1>
-          <p style={{ margin: "0 0 16px", color: "#475569" }}>
+          <p style={{ margin: "0 0 8px", color: "#475569" }}>
             The isolated preview shell loaded, but the component failed during runtime rendering.
+          </p>
+          <p style={{ margin: "0 0 16px", color: errorInfo.isComponentError ? "#92400e" : "#475569", fontSize: "13px", fontWeight: 500 }}>
+            {errorInfo.hint}
           </p>
           <p style={{ margin: "0 0 12px", color: "#64748b", fontSize: "13px" }}>
             Preview shell version: {previewShellVersion}
@@ -898,17 +995,33 @@ ReactDOM.createRoot(root).render(
   <PreviewErrorBoundary>
     {wrapPreview(
       <div style={previewFrameStyle}>
-        <div style={{
-          display: "inline-flex",
-          marginBottom: "12px",
-          padding: "6px 10px",
-          borderRadius: "999px",
-          background: "rgba(15, 23, 42, 0.06)",
-          color: "#64748b",
-          fontSize: "12px",
-          fontWeight: 700,
-        }}>
-          Preview shell ${PREVIEW_GENERATOR_VERSION}
+        <div style={{ display: "inline-flex", alignItems: "center", marginBottom: "12px", gap: "8px" }}>
+          <div style={{
+            display: "inline-flex",
+            padding: "6px 10px",
+            borderRadius: "999px",
+            background: "rgba(15, 23, 42, 0.06)",
+            color: "#64748b",
+            fontSize: "12px",
+            fontWeight: 700,
+          }}>
+            Preview shell ${PREVIEW_GENERATOR_VERSION}
+          </div>
+          <div style={{
+            display: "inline-flex",
+            padding: "6px 10px",
+            borderRadius: "999px",
+            background: previewMeta.dataConfidence === "explicit" ? "rgba(34, 197, 94, 0.1)" :
+                        previewMeta.dataConfidence === "inferred" ? "rgba(245, 158, 11, 0.1)" :
+                        "rgba(239, 68, 68, 0.1)",
+            color: previewMeta.dataConfidence === "explicit" ? "#15803d" :
+                   previewMeta.dataConfidence === "inferred" ? "#92400e" :
+                   "#b91c1c",
+            fontSize: "12px",
+            fontWeight: 700,
+          }}>
+            Data: {previewMeta.dataConfidence}
+          </div>
         </div>
         <PreviewComponent />
       </div>,
