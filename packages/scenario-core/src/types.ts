@@ -50,6 +50,8 @@ export interface ComponentScenarioFile {
   filePath: string;
   figmaComponentId?: string;
   propSchema: PropSchema;
+  /** Hash of the canonical propSchema from the registry at sidecar creation/update time. */
+  propSchemaHash?: string;
   editableProps: string[];
   scenarios: ComponentScenario[];
 }

@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { computeSchemaHash, isSchemaStale } from "../schema-hash.js";
 import type { PropSchema } from "scenario-core";
+import { generateStarterSidecar } from "../generator.js";
+import type { ComponentRegistryEntry } from "../types.js";
 
 describe("computeSchemaHash", () => {
   it("produces a deterministic hash for the same schema", () => {
@@ -52,5 +54,34 @@ describe("isSchemaStale", () => {
   it("returns true when hash is undefined", () => {
     const schema: PropSchema = { label: { type: "string" } };
     expect(isSchemaStale(schema, undefined)).toBe(true);
+  });
+});
+
+describe("generateStarterSidecar stamps propSchemaHash", () => {
+  it("includes propSchemaHash in generated sidecar", () => {
+    const entry: ComponentRegistryEntry = {
+      componentId: "TestButton",
+      exportName: "TestButton",
+      filePath: "src/TestButton.tsx",
+      propsTypeName: "TestButtonProps",
+      propSchema: {
+        label: { type: "string", required: true },
+        disabled: { type: "boolean" },
+      },
+      propSchemaStatus: "resolved",
+      editableProps: ["label", "disabled"],
+      variantDrivers: ["disabled"],
+      requiredProps: ["label"],
+      optionalProps: ["disabled"],
+      warnings: [],
+    };
+
+    const sidecar = generateStarterSidecar(entry);
+    expect(sidecar.propSchemaHash).toBeDefined();
+    expect(typeof sidecar.propSchemaHash).toBe("string");
+    expect(sidecar.propSchemaHash!.length).toBe(16);
+
+    // Hash should match what computeSchemaHash returns
+    expect(sidecar.propSchemaHash).toBe(computeSchemaHash(entry.propSchema));
   });
 });

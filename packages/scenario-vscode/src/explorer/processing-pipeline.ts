@@ -31,6 +31,7 @@ import {
   cleanStaleArtifacts,
   warmRecentSchemas,
 } from "./schema-status.js";
+import { computeSchemaHash, isSchemaStale } from "../schema-hash.js";
 import {
   inferModuleInfo,
   inferDataSourceAndConfidence,
@@ -450,6 +451,20 @@ export class ProcessingPipeline {
 
     // Migrate mockData → props where appropriate
     let sidecarDirty = false;
+
+    // Check if sidecar schema is stale relative to registry
+    if (isSchemaStale(entry.propSchema, sidecar.propSchemaHash)) {
+      sidecar.propSchema = entry.propSchema;
+      sidecar.propSchemaHash = computeSchemaHash(entry.propSchema);
+      sidecarDirty = true;
+
+      // Add warning visible in the explorer
+      const staleNote = "[schema] propSchema updated from registry — component API may have changed";
+      if (!entry.warnings.includes(staleNote)) {
+        entry.warnings.push(staleNote);
+      }
+    }
+
     for (const scenario of sidecar.scenarios) {
       if (!scenario.mockData) {
         scenario.mockData = {};

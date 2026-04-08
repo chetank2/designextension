@@ -4,6 +4,7 @@ import type {
   ScenarioSuggestionsFile,
   SuggestedScenario,
 } from "./types.js";
+import { computeSchemaHash } from "./schema-hash.js";
 import type { ComponentScenario, ComponentScenarioFile } from "scenario-core";
 import {
   classifyProp,
@@ -212,6 +213,7 @@ export function generateStarterSidecar(
     componentId: entry.componentId,
     filePath: entry.filePath,
     propSchema: entry.propSchema,
+    propSchemaHash: computeSchemaHash(entry.propSchema),
     editableProps: entry.editableProps,
     scenarios: suggestions.map((suggestion) =>
       suggestionToScenario(suggestion, entry.componentId),
