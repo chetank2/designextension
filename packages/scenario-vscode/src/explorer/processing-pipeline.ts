@@ -528,7 +528,7 @@ export class ProcessingPipeline {
       if (!scenario.props) {
         scenario.props = {};
       }
-      for (const [propName, field] of Object.entries(sidecar.propSchema)) {
+      for (const [propName, field] of Object.entries(entry.propSchema)) {
         if (propName in scenario.mockData) {
           if (!(propName in scenario.props) && !(propName in scenario.conditions)) {
             scenario.props[propName] = scenario.mockData[propName];

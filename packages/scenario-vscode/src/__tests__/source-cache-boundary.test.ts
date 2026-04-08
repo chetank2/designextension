@@ -11,6 +11,26 @@ const PIPELINE_FILES = [
 
 const SRC_ROOT = path.resolve(__dirname, "..");
 
+describe("propSchema single ownership", () => {
+  it("processComponent reads propSchema from registry entry, not sidecar", () => {
+    const source = readFileSync(
+      path.join(SRC_ROOT, "explorer/processing-pipeline.ts"),
+      "utf8",
+    );
+
+    // After isSchemaStale block, find the for-of loop over propSchema
+    // It should iterate over entry.propSchema, not sidecar.propSchema
+    const staleIdx = source.indexOf("isSchemaStale");
+    const afterStale = source.slice(staleIdx);
+    const forOfMatch = afterStale.match(
+      /for\s*\(\s*const\s*\[propName.*?\]\s*of\s*Object\.entries\((\w+)\.propSchema\)/,
+    );
+
+    expect(forOfMatch).not.toBeNull();
+    expect(forOfMatch![1]).toBe("entry");
+  });
+});
+
 describe("SourceCache boundary enforcement", () => {
   for (const file of PIPELINE_FILES) {
     it(`${file} does not use readFile for component source`, () => {
