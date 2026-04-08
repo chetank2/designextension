@@ -12,7 +12,7 @@ let rebuildTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingRebuildCallback: (() => void) | undefined;
 
 /** Track files that changed since last rebuild, for incremental refresh. */
-const pendingChangedFiles: string[] = [];
+const pendingChangedFiles = new Set<string>();
 
 function scheduleRebuild(): void {
   if (rebuildTimer !== undefined) {
@@ -59,7 +59,7 @@ export function setLatestRegistry(registry: PreviewRegistryFile | null): void {
 
 function handleFileChange(uri: vscode.Uri): void {
   invalidateParseCache(uri.fsPath);
-  pendingChangedFiles.push(uri.fsPath);
+  pendingChangedFiles.add(uri.fsPath);
   markAffectedComponentsDirty(uri.fsPath, latestRegistry);
   scheduleRebuild();
 }
@@ -67,7 +67,7 @@ function handleFileChange(uri: vscode.Uri): void {
 function handleSidecarChange(uri: vscode.Uri): void {
   // Invalidate all schema cache entries whose key starts with this sidecar path
   invalidateSchemaCache(uri.fsPath);
-  pendingChangedFiles.push(uri.fsPath);
+  pendingChangedFiles.add(uri.fsPath);
   markAffectedComponentsDirty(uri.fsPath, latestRegistry);
   scheduleRebuild();
 }
@@ -111,6 +111,6 @@ export function disposeFileWatchers(): void {
  */
 export function drainPendingChangedFiles(): string[] {
   const files = [...pendingChangedFiles];
-  pendingChangedFiles.length = 0;
+  pendingChangedFiles.clear();
   return files;
 }
