@@ -729,3 +729,109 @@ describe("calculateOverallHealth — exhaustive", () => {
     ).toBe("blocked");
   });
 });
+
+// ===========================================================================
+// RepoHealthReport extended fields
+// ===========================================================================
+
+import type { RepoHealthReport } from "../onboarding/diagnostics.js";
+
+describe("RepoHealthReport extended fields", () => {
+  it("extractability shape is correct", () => {
+    const report: RepoHealthReport = {
+      runtime: { detected: "vite", available: true },
+      css: { entries: [], framework: "tailwind" },
+      components: { total: 10, visual: 8, providers: 1, wrappers: 1, withSidecars: 3, blocked: 0 },
+      storybook: { detected: true, storyCount: 5 },
+      preview: { configExists: true, configValid: true, issues: [] },
+      overallHealth: "ready",
+      extractability: {
+        canParse: true,
+        extractedCount: 8,
+        failedCount: 0,
+        topIssues: [],
+      },
+      writebackReadiness: {
+        hasSidecars: true,
+        safeWritebackCount: 0,
+        reviewRequiredCount: 0,
+      },
+    };
+
+    expect(report.extractability.canParse).toBe(true);
+    expect(report.extractability.extractedCount).toBe(8);
+    expect(report.extractability.failedCount).toBe(0);
+    expect(report.extractability.topIssues).toEqual([]);
+  });
+
+  it("writebackReadiness shape is correct", () => {
+    const report: RepoHealthReport = {
+      runtime: { detected: null, available: false },
+      css: { entries: [], framework: null },
+      components: { total: 0, visual: 0, providers: 0, wrappers: 0, withSidecars: 0, blocked: 0 },
+      storybook: { detected: false, storyCount: 0 },
+      preview: { configExists: false, configValid: false, issues: [] },
+      overallHealth: "blocked",
+      extractability: {
+        canParse: false,
+        extractedCount: 0,
+        failedCount: 0,
+        topIssues: [],
+      },
+      writebackReadiness: {
+        hasSidecars: false,
+        safeWritebackCount: 0,
+        reviewRequiredCount: 0,
+      },
+    };
+
+    expect(report.writebackReadiness.hasSidecars).toBe(false);
+    expect(report.writebackReadiness.safeWritebackCount).toBe(0);
+    expect(report.writebackReadiness.reviewRequiredCount).toBe(0);
+  });
+});
+
+describe("diagnoseRepo — extended fields populated", () => {
+  it("includes extractability in the report", async () => {
+    const root = await makeTempDir();
+    await writeFile(path.join(root, "vite.config.ts"), "export default {}", "utf8");
+
+    const report = await diagnoseRepo(root);
+    expect(report.extractability).toBeDefined();
+    expect(typeof report.extractability.canParse).toBe("boolean");
+    expect(typeof report.extractability.extractedCount).toBe("number");
+    expect(typeof report.extractability.failedCount).toBe("number");
+    expect(Array.isArray(report.extractability.topIssues)).toBe(true);
+  });
+
+  it("includes writebackReadiness in the report", async () => {
+    const root = await makeTempDir();
+    await writeFile(path.join(root, "vite.config.ts"), "export default {}", "utf8");
+
+    const report = await diagnoseRepo(root);
+    expect(report.writebackReadiness).toBeDefined();
+    expect(typeof report.writebackReadiness.hasSidecars).toBe("boolean");
+    expect(typeof report.writebackReadiness.safeWritebackCount).toBe("number");
+    expect(typeof report.writebackReadiness.reviewRequiredCount).toBe("number");
+  });
+
+  it("extractability.canParse is false when no components found", async () => {
+    const root = await makeTempDir();
+
+    const report = await diagnoseRepo(root);
+    expect(report.extractability.canParse).toBe(false);
+  });
+
+  it("writebackReadiness.hasSidecars is true when sidecars exist", async () => {
+    const root = await makeTempDir();
+    await mkdir(path.join(root, ".scenario", "sidecars"), { recursive: true });
+    await writeFile(
+      path.join(root, ".scenario", "sidecars", "Button.scenario.json"),
+      "{}",
+      "utf8",
+    );
+
+    const report = await diagnoseRepo(root);
+    expect(report.writebackReadiness.hasSidecars).toBe(true);
+  });
+});

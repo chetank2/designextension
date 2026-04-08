@@ -30,6 +30,24 @@ export interface RepoHealthReport {
     issues: string[];
   };
   overallHealth: "ready" | "needs-config" | "blocked";
+  extractability: {
+    /** Whether TypeScript/TSX files are parseable. */
+    canParse: boolean;
+    /** Number of components successfully extracted. */
+    extractedCount: number;
+    /** Number of components that failed extraction. */
+    failedCount: number;
+    /** Common failure reasons. */
+    topIssues: string[];
+  };
+  writebackReadiness: {
+    /** Whether any components have sidecars. */
+    hasSidecars: boolean;
+    /** Number of scenarios with writeback-safe changes. */
+    safeWritebackCount: number;
+    /** Number of scenarios requiring review. */
+    reviewRequiredCount: number;
+  };
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -393,5 +411,16 @@ export async function diagnoseRepo(
     storybook,
     preview,
     overallHealth,
+    extractability: {
+      canParse: components.total > 0,
+      extractedCount: components.visual,
+      failedCount: components.blocked,
+      topIssues: [],
+    },
+    writebackReadiness: {
+      hasSidecars: components.withSidecars > 0,
+      safeWritebackCount: 0,
+      reviewRequiredCount: 0,
+    },
   };
 }
