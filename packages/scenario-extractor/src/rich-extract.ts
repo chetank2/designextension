@@ -116,6 +116,7 @@ interface ScenarioFileRecord {
   filePath: string;
   figmaComponentId?: string;
   propSchema: PropSchema;
+  propSchemaHash?: string;
   scenarios: ScenarioRecord[];
 }
 
@@ -2953,6 +2954,7 @@ export async function generateRenderSchemaFromSidecar(
       figmaComponentId: sidecar.figmaComponentId,
       extractedAt: new Date().toISOString(),
       schemaSource: "extracted",
+      propSchemaHash: sidecar.propSchemaHash,
       warnings: context.warnings.length > 0 ? context.warnings : undefined,
     },
   };

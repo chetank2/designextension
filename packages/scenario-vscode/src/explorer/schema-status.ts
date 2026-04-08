@@ -146,8 +146,24 @@ export async function ensureSchemaGenerated(
   const cached = getSchemaCacheEntry(cacheKey, sidecarMtime);
   if (cached) {
     const renderSchema = cached.renderSchema as Record<string, unknown>;
-    const warnings = ((renderSchema.meta as Record<string, unknown>)?.warnings as string[] | undefined) ?? [];
-    return { schemaPath: cached.schemaPath, warnings };
+    const meta = renderSchema.meta as Record<string, unknown> | undefined;
+    const cachedPropHash = meta?.propSchemaHash as string | undefined;
+
+    // If the sidecar's propSchemaHash has changed since this schema was generated,
+    // the cache entry is stale — fall through to regeneration
+    if (cachedPropHash) {
+      const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPath);
+      if (sidecar.propSchemaHash && cachedPropHash !== sidecar.propSchemaHash) {
+        // Stale — fall through to regeneration below
+      } else {
+        const warnings = ((meta?.warnings) as string[] | undefined) ?? [];
+        return { schemaPath: cached.schemaPath, warnings };
+      }
+    } else {
+      // No hash to compare — trust the cache
+      const warnings = ((meta?.warnings) as string[] | undefined) ?? [];
+      return { schemaPath: cached.schemaPath, warnings };
+    }
   }
 
   // Generate fresh
