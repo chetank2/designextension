@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { sourceCache } from "./source-cache.js";
 import * as vscode from "vscode";
 import type {
   ComponentRegistryEntry,
@@ -23,11 +24,13 @@ const parseCache = new FileCache<ComponentRegistryEntry[]>();
 /** Invalidate the parse cache for a specific file. */
 export function invalidateParseCache(filePath: string): void {
   parseCache.invalidate(filePath);
+  sourceCache.invalidate(filePath);
 }
 
 /** Clear the entire parse cache. */
 export function clearParseCache(): void {
   parseCache.clear();
+  sourceCache.invalidateAll();
 }
 
 const SCENARIO_DIR = ".scenario";
@@ -90,7 +93,12 @@ export async function scanWorkspaceComponents(): Promise<ComponentRegistryFile> 
 
     const cached = fileMtime > 0 ? parseCache.get(absolutePath, fileMtime) : undefined;
 
-    const sourceText = await readFile(absolutePath, "utf8");
+    let sourceText: string;
+    try {
+      sourceText = await sourceCache.getSource(absolutePath);
+    } catch {
+      continue; // File read failed — skip
+    }
     fileContents.push({ filePath: relativePath, sourceText, absolutePath });
 
     let parsed: ComponentRegistryEntry[];
