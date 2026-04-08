@@ -141,6 +141,10 @@ export interface RichExtractInput {
   componentPathOverride?: string;
   /** Optional hook to infer missing prop values from source analysis. */
   inferPropValue?: InferPropValueFn;
+  /** Pre-read component source text. If provided, skips internal readFile. */
+  sourceText?: string;
+  /** Pre-parsed AST. If provided along with sourceText, skips createSourceFile. */
+  sourceAst?: import("typescript").SourceFile;
 }
 
 /* ── Helpers ── */
@@ -2886,8 +2890,8 @@ export async function generateRenderSchemaFromSidecar(
   const componentPath = input.componentPathOverride
     ? path.resolve(input.componentPathOverride)
     : path.resolve(input.workspaceRoot, sidecar.filePath);
-  const sourceText = await readFile(componentPath, "utf8");
-  const sourceFile = ts.createSourceFile(
+  const sourceText = input.sourceText ?? await readFile(componentPath, "utf8");
+  const sourceFile = input.sourceAst ?? ts.createSourceFile(
     componentPath,
     sourceText,
     ts.ScriptTarget.Latest,
