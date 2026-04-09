@@ -19,22 +19,14 @@ export async function generateRenderSchemaFromSidecar(input: {
   sidecarPath: string;
   scenarioName: string;
 }): Promise<UISchemaDocument> {
-  // Resolve the component path the same way rich-extract does internally, so
-  // we can attempt a sourceCache lookup and avoid a redundant disk read.
-  let cachedSource: { source: string; ast: import("typescript").SourceFile } | undefined;
-  try {
-    const sidecar = JSON.parse(await readFile(input.sidecarPath, "utf8")) as { filePath: string };
-    const componentPath = path.resolve(input.workspaceRoot, sidecar.filePath);
-    const entry = await sourceCache.get(componentPath);
-    cachedSource = { source: entry.source, ast: entry.ast };
-  } catch {
-    // Fall back to letting rich-extract read the file itself
-  }
+  const sidecar = JSON.parse(await readFile(input.sidecarPath, "utf8")) as { filePath: string };
+  const componentPath = path.resolve(input.workspaceRoot, sidecar.filePath);
+  const cacheEntry = await sourceCache.get(componentPath);
 
   return richExtract({
     ...input,
     inferPropValue: inferPropValueFromSource,
-    sourceText: cachedSource?.source,
-    sourceAst: cachedSource?.ast,
+    sourceText: cacheEntry.source,
+    sourceAst: cacheEntry.ast,
   });
 }
