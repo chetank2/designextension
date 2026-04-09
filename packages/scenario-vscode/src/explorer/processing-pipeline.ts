@@ -1,7 +1,7 @@
 import path from "node:path";
 import { sourceCache } from "../source-cache.js";
 import * as vscode from "vscode";
-import type { ComponentScenarioFile } from "scenario-core";
+import type { ComponentScenarioFile, PropSchema } from "scenario-core";
 import type {
   ComponentRegistryEntry,
   ComponentRegistryFile,
@@ -77,8 +77,9 @@ function assessPreviewState(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
   sourceText: string,
+  propSchema?: PropSchema,
 ): { previewStatus: "ready" | "blocked"; previewMessage?: string } {
-  const assessment = assessPreviewReadiness(sidecar, scenarioName, sourceText);
+  const assessment = assessPreviewReadiness(sidecar, scenarioName, sourceText, propSchema);
   if (assessment.status.startsWith("blocked")) {
     return {
       previewStatus: "blocked",
@@ -594,7 +595,7 @@ export class ProcessingPipeline {
             ((renderSchema.meta as Record<string, unknown>)?.warnings as unknown[] | undefined)
               ?.length ?? 0,
           schemaStatus: "ready",
-          ...assessPreviewState(sidecar, scenario.scenarioName, componentSource),
+          ...assessPreviewState(sidecar, scenario.scenarioName, componentSource, entry.propSchema),
           ...inferDataSourceAndConfidence(scenario),
           variantLabel: scenario.variantLabel,
           variantGroup: scenario.variantGroup,
@@ -604,7 +605,7 @@ export class ProcessingPipeline {
           variantSource: scenario.variantSource,
         });
       } else {
-        const stateResult = assessPreviewState(sidecar, scenario.scenarioName, componentSource);
+        const stateResult = assessPreviewState(sidecar, scenario.scenarioName, componentSource, entry.propSchema);
         if (stateResult.previewStatus === "blocked") {
           hasBlocker = true;
         }

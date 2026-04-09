@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
-import type { ComponentScenarioFile } from "scenario-core";
+import type { ComponentScenarioFile, PropSchema } from "scenario-core";
 import { getWorkspaceRoot, loadJsonFile, writeGeneratedSidecar } from "./scanner.js";
 import { saveRuntimeCaptureArtifact, saveRuntimeCaptureErrorArtifact } from "./runtime-capture.js";
 import type { RuntimeCaptureArtifact, RuntimeCaptureErrorArtifact } from "./types.js";
@@ -972,6 +972,7 @@ export function writeCapturedPropsToScenario(
   sidecar: ComponentScenarioFile,
   realProps: Record<string, unknown>,
   targetScenarioName?: string,
+  propSchema?: PropSchema,
 ): boolean {
   let dirty = false;
   const scenarioList = targetScenarioName
@@ -992,7 +993,7 @@ export function writeCapturedPropsToScenario(
         continue;
       }
 
-      const field = sidecar.propSchema[propName];
+      const field = (propSchema ?? sidecar.propSchema)[propName];
 
       if (field) {
         scenario.props[propName] = value;

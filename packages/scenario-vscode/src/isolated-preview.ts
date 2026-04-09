@@ -1,6 +1,6 @@
 import path from "node:path";
 import * as vscode from "vscode";
-import type { ComponentScenarioFile } from "scenario-core";
+import type { ComponentScenarioFile, PropSchema } from "scenario-core";
 import { sourceCache } from "./source-cache.js";
 import { classifyProp, inferPropValueFromSource, inferPropWithMetadata } from "./mock-inference.js";
 import type { PropCategory } from "./mock-inference.js";
@@ -37,6 +37,7 @@ export function assessPreviewReadiness(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
   sourceText?: string,
+  propSchema?: PropSchema,
 ): PreviewReadinessAssessment {
   const scenario = sidecar.scenarios.find((entry) => entry.scenarioName === scenarioName);
   if (!scenario) {
@@ -61,7 +62,7 @@ export function assessPreviewReadiness(
   const stubbedProps: string[] = [];
   const diagnostics: PreviewDiagnostic[] = [];
 
-  for (const [propName, field] of Object.entries(sidecar.propSchema)) {
+  for (const [propName, field] of Object.entries(propSchema ?? sidecar.propSchema)) {
     const isCallbackLike = /^on[A-Z]/.test(propName);
     const hasExplicitValue = propName in mergedProps || propName in mockData;
     const category = classifyProp(propName, field);

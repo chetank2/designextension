@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { sourceCache } from "./source-cache.js";
 import path from "node:path";
-import type { ComponentScenarioFile, PropSchemaField } from "scenario-core";
+import type { ComponentScenarioFile, PropSchema, PropSchemaField } from "scenario-core";
 import { captureBridgeScriptTag, writeCaptureBridge } from "./capture-bridge.js";
 import { loadPreviewConfig } from "./preview/config.js";
 import { loadJsonFile } from "./scanner.js";
@@ -448,19 +448,21 @@ function buildPropsExpression(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
   sourceText: string,
+  propSchema?: PropSchema,
 ): string {
   const scenario = sidecar.scenarios.find((candidate) => candidate.scenarioName === scenarioName);
   if (!scenario) {
     throw new Error(`Scenario "${scenarioName}" was not found in ${sidecar.componentId}.`);
   }
 
+  const schema = propSchema ?? sidecar.propSchema;
   const merged = sanitizeSidecarProps(
     { ...scenario.conditions, ...scenario.props },
-    sidecar.propSchema,
+    schema,
   );
   const mockData = scenario.mockData ?? {};
 
-  const lines = Object.entries(sidecar.propSchema).map(([propName, field]) => {
+  const lines = Object.entries(schema).map(([propName, field]) => {
     const category = classifyProp(propName, field);
 
     // Guard: never infer objects for callback or renderable props
@@ -617,20 +619,22 @@ function computeDataConfidence(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
   sourceText: string,
+  propSchema?: PropSchema,
 ): "explicit" | "inferred" | "stubbed" {
   const scenario = sidecar.scenarios.find((candidate) => candidate.scenarioName === scenarioName);
   if (!scenario) return "stubbed";
 
+  const schema = propSchema ?? sidecar.propSchema;
   const merged = sanitizeSidecarProps(
     { ...scenario.conditions, ...scenario.props },
-    sidecar.propSchema,
+    schema,
   );
   const mockData = scenario.mockData ?? {};
 
   let hasInferred = false;
   let hasStubbed = false;
 
-  for (const [propName, field] of Object.entries(sidecar.propSchema)) {
+  for (const [propName, field] of Object.entries(schema)) {
     const category = classifyProp(propName, field);
 
     if (category === "callback" || category === "node") {

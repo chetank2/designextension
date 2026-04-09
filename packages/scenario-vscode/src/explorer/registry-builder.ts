@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { sourceCache } from "../source-cache.js";
 import path from "node:path";
-import type { ComponentScenario, ComponentScenarioFile } from "scenario-core";
+import type { ComponentScenario, ComponentScenarioFile, PropSchema } from "scenario-core";
 import type {
   DataConfidence,
   DataSource,
@@ -53,8 +53,9 @@ function assessPreviewState(
   sidecar: ComponentScenarioFile,
   scenarioName: string,
   sourceText: string,
+  propSchema?: PropSchema,
 ): { previewStatus: "ready" | "blocked"; previewMessage?: string } {
-  const assessment = assessPreviewReadiness(sidecar, scenarioName, sourceText);
+  const assessment = assessPreviewReadiness(sidecar, scenarioName, sourceText, propSchema);
   if (assessment.status.startsWith("blocked")) {
     return {
       previewStatus: "blocked",
@@ -206,7 +207,7 @@ export async function incrementalRefresh(
         sidecarPath,
         warnings: 0,
         schemaStatus: "pending",
-        ...assessPreviewState(sidecar, scenario.scenarioName, componentSource),
+        ...assessPreviewState(sidecar, scenario.scenarioName, componentSource, entry.propSchema),
         ...inferDataSourceAndConfidence(scenario),
         variantLabel: scenario.variantLabel,
         variantGroup: scenario.variantGroup,
@@ -344,7 +345,7 @@ export async function buildWorkspaceArtifacts(): Promise<PreviewRegistryFile> {
       if (!scenario.props) {
         scenario.props = {};
       }
-      for (const [propName, field] of Object.entries(sidecar.propSchema)) {
+      for (const [propName, field] of Object.entries(entry.propSchema)) {
         if (propName in scenario.mockData) {
           if (!(propName in scenario.props) && !(propName in scenario.conditions)) {
             scenario.props[propName] = scenario.mockData[propName];
@@ -399,7 +400,7 @@ export async function buildWorkspaceArtifacts(): Promise<PreviewRegistryFile> {
           schemaPath: cachedSchema.schemaPath,
           warnings: ((renderSchema.meta as Record<string, unknown>)?.warnings as unknown[] | undefined)?.length ?? 0,
           schemaStatus: "ready",
-          ...assessPreviewState(sidecar, scenario.scenarioName, componentSource),
+          ...assessPreviewState(sidecar, scenario.scenarioName, componentSource, entry.propSchema),
           ...inferDataSourceAndConfidence(scenario),
           variantLabel: scenario.variantLabel,
           variantGroup: scenario.variantGroup,
@@ -418,7 +419,7 @@ export async function buildWorkspaceArtifacts(): Promise<PreviewRegistryFile> {
         sidecarPath,
         warnings: 0,
         schemaStatus: "pending",
-        ...assessPreviewState(sidecar, scenario.scenarioName, componentSource),
+        ...assessPreviewState(sidecar, scenario.scenarioName, componentSource, entry.propSchema),
         ...inferDataSourceAndConfidence(scenario),
         variantLabel: scenario.variantLabel,
         variantGroup: scenario.variantGroup,
