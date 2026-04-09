@@ -166,6 +166,8 @@ export interface ComponentCanvasVariant {
   schemaSource?: "runtime" | "hybrid" | "extracted" | "source-fallback";
   fidelityScore?: number;
   fidelityWarnings?: string[];
+  trustLevel?: "verified" | "partial" | "inferred" | "degraded" | "stale";
+  trustLabel?: string;
   runtimeState?:
     | "idle"
     | "harness-building"
@@ -468,6 +470,10 @@ export interface PatchIntentEntry {
   suggestedTarget: WritebackTarget;
   suggestedStrategy: WritebackStrategy;
   reason: string;
+  /** Safety classification from writeback-safety policy. */
+  safetyLabel?: string;
+  /** Whether this change requires human review per policy. */
+  requiresReview?: boolean;
 }
 
 export interface PatchIntentFile {

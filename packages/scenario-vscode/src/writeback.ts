@@ -7,6 +7,7 @@ import type {
   WritebackTarget,
 } from "./types.js";
 import { computeDesignOverrides } from "./variant-overrides.js";
+import { classifyWritebackSafety } from "./writeback-safety.js";
 
 /* ── Field classification ── */
 
@@ -181,7 +182,7 @@ export function generatePatchIntent(
       const changeKind = classifyField(field);
       const resolution = resolveTarget(field, changeKind, nodeType, beforeValue, afterValue);
 
-      changeSet.push({
+      const patchEntry: PatchIntentEntry = {
         nodeId,
         changeKind,
         field,
@@ -191,7 +192,11 @@ export function generatePatchIntent(
         suggestedTarget: resolution.target,
         suggestedStrategy: resolution.strategy,
         reason: resolution.reason,
-      });
+      };
+      const safety = classifyWritebackSafety(patchEntry);
+      patchEntry.safetyLabel = safety.label;
+      patchEntry.requiresReview = safety.requiresReview;
+      changeSet.push(patchEntry);
     }
   }
 

@@ -38,6 +38,9 @@ export function generateWritebackBrief(intent: PatchIntentFile): string {
     sections.push(`- **Strategy:** ${entry.suggestedStrategy}`);
     sections.push(`- **Confidence:** ${entry.confidence}`);
     sections.push(`- **Reason:** ${entry.reason}`);
+    if (entry.safetyLabel) {
+      sections.push(`- **Safety:** ${entry.safetyLabel}`);
+    }
     sections.push("");
   }
 

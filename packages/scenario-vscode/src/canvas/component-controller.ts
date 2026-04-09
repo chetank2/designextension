@@ -11,6 +11,7 @@ import {
 } from "scenario-core";
 import { normalizeSchema } from "ui-schema";
 import { computeVariantConfidence, deriveAxisConfig } from "../canvas-utils.js";
+import { classifyFidelity } from "../fidelity-contract.js";
 import { getComponentCanvasHtml } from "../component-canvas-html.js";
 import { generateRenderSchemaFromSidecar } from "../render-schema.js";
 import {
@@ -115,10 +116,11 @@ async function reloadCanvasDocument(
   selectVariant?: string,
 ): Promise<void> {
   const sidecar = await loadJsonFile<ComponentScenarioFile>(session.sidecarPath);
+  const propSchema = sidecar.propSchema;
   const result = await buildComponentCanvasVariants(workspaceRoot, session.sidecarPath, sidecar, true);
   const tokenCollection = await scanWorkspaceTokens(workspaceRoot);
-  const axisConfig = deriveAxisConfig(sidecar.propSchema, sidecar.scenarios);
-  const variantDrivers = Object.entries(sidecar.propSchema)
+  const axisConfig = deriveAxisConfig(propSchema, sidecar.scenarios);
+  const variantDrivers = Object.entries(propSchema)
     .filter(([, field]) => field.type === "enum" || field.type === "boolean")
     .map(([name]) => name);
 
@@ -128,7 +130,7 @@ async function reloadCanvasDocument(
   const canvasDoc: ComponentCanvasDocument = {
     componentId: sidecar.componentId,
     filePath: sidecar.filePath,
-    propSchema: sidecar.propSchema,
+    propSchema: propSchema,
     variantDrivers,
     variants: result.variants,
     axisConfig,
@@ -147,6 +149,7 @@ export async function buildComponentCanvasVariants(
 ): Promise<VariantBuildResult> {
   const variants: ComponentCanvasVariant[] = [];
   const generationWarnings: string[] = [];
+  const propSchema = sidecar.propSchema;
 
   for (const scenario of sidecar.scenarios) {
     try {
@@ -183,17 +186,22 @@ export async function buildComponentCanvasVariants(
         );
       }
       const designSchema = normalizeSchema(activeSchema);
+      const fidelity = classifyFidelity({
+        schemaSource: activeSchema.meta?.schemaSource,
+        fidelityScore: activeSchema.meta?.fidelityScore,
+        propSchemaStale: activeSchema.meta?.propSchemaStale ?? false,
+      });
       variants.push({
         scenarioName: scenario.scenarioName,
         description: scenario.description,
-        mergedProps: sanitizeSidecarProps({ ...scenario.conditions, ...scenario.props }, sidecar.propSchema),
+        mergedProps: sanitizeSidecarProps({ ...scenario.conditions, ...scenario.props }, propSchema),
         schema: activeSchema,
         baseSchema: runtimeSchema ?? sourceSchema,
         designSchema,
         confidence: computeVariantConfidence({
           scenarioName: scenario.scenarioName,
           description: scenario.description,
-          mergedProps: sanitizeSidecarProps({ ...scenario.conditions, ...scenario.props }, sidecar.propSchema),
+          mergedProps: sanitizeSidecarProps({ ...scenario.conditions, ...scenario.props }, propSchema),
           schema: activeSchema,
           designSchema,
           confidence: "unknown",
@@ -201,6 +209,8 @@ export async function buildComponentCanvasVariants(
         schemaSource: activeSchema.meta?.schemaSource ?? (runtimeSchema ? "runtime" : "source-fallback"),
         fidelityScore: activeSchema.meta?.fidelityScore,
         fidelityWarnings: activeSchema.meta?.fidelityWarnings,
+        trustLevel: fidelity.trustLevel,
+        trustLabel: fidelity.label,
         runtimeState: runtimeCapture ? "capture-saved" : (runtimeError ? "failed" : "idle"),
         captureError: runtimeError?.message,
         lastCaptureAt: runtimeCapture?.generatedAt ?? runtimeError?.generatedAt,
@@ -892,6 +902,7 @@ export async function openComponentCanvas(
     return;
   }
   const sidecar = await loadJsonFile<ComponentScenarioFile>(sidecarPathArg);
+  const propSchema = sidecar.propSchema;
 
   const { variants, generationWarnings } = await buildComponentCanvasVariants(
     workspaceRoot,
@@ -919,15 +930,15 @@ export async function openComponentCanvas(
     );
   }
 
-  const axisConfig = deriveAxisConfig(sidecar.propSchema, sidecar.scenarios);
-  const variantDrivers = Object.entries(sidecar.propSchema)
+  const axisConfig = deriveAxisConfig(propSchema, sidecar.scenarios);
+  const variantDrivers = Object.entries(propSchema)
     .filter(([, field]) => field.type === "enum" || field.type === "boolean")
     .map(([name]) => name);
 
   const canvasDoc: ComponentCanvasDocument = {
     componentId: sidecar.componentId,
     filePath: sidecar.filePath,
-    propSchema: sidecar.propSchema,
+    propSchema: propSchema,
     variantDrivers,
     variants,
     axisConfig,
