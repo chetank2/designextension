@@ -34,6 +34,8 @@ export interface UISchemaDocument {
     propSchemaHash?: string;
     /** True if propSchemaHash doesn't match the current registry schema. */
     propSchemaStale?: boolean;
+    /** Props that were inferred from source analysis rather than explicitly provided. */
+    inferredProps?: string[];
   };
 }
 

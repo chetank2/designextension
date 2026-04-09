@@ -15,7 +15,7 @@ export function computeSchemaHash(schema: PropSchema): string {
       // Sort field properties too
       const sortedField: Record<string, unknown> = {};
       for (const fk of Object.keys(field).sort()) {
-        sortedField[fk] = (field as Record<string, unknown>)[fk];
+        sortedField[fk] = (field as unknown as Record<string, unknown>)[fk];
       }
       acc[key] = sortedField;
       return acc;
